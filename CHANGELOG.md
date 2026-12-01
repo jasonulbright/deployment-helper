@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Run every Configuration Manager call of the window in the background: connect, validate, deploy, distribute content, ring validation, ring runs, promote, the open runs, the update rollout and the lookups after Browse. The window stays responsive.
+- Show a progress dialog with Cancel for each of these actions. A call that changes the site finishes first. The window then says what was and was not created.
+- Refuse to close the window while such an action runs.
+
+### Added
+
+- Tooltips for the Options pages, the template editor, the log menu and the dialog controls that had none.
+
 ## [2026.11.23.0032] - 2026-11-23
 
 ## 4 changes: the plan from Update Planner, and the source and age of both imports

@@ -162,6 +162,26 @@
         'Copy-DhHandoffPlan'
         'Format-DhHandoffText'
 
+        # Site work of the window, run in the background (Q-143)
+        'Get-DhDuplicateBlockMessage'
+        'Invoke-DhGuardedDeployment'
+        'Get-DhDistributionTarget'
+        'Get-DhContentObjectId'
+        'Get-DhDpPickerData'
+        'Invoke-DhContentDistribution'
+        'Get-DhPackageProgramList'
+        'Invoke-DhRingStep'
+        'Get-DhRingRecordedId'
+        'Invoke-DhRingRunAll'
+        'Invoke-DhRingRunHeld'
+        'Get-DhRingPromotePlan'
+        'Invoke-DhRingPromoteCreate'
+        'Get-DhRingRunState'
+        'Invoke-DhRolloutCheck'
+        'Update-RolloutItemResult'
+        'Invoke-DhRolloutStage'
+        'Get-DhRolloutSoftwareName'
+
         # Per-site stores (Q-112f)
         'Get-DhLegacyStorePath'
         'ConvertTo-DhPathPref'

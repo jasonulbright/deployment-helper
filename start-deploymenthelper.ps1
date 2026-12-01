@@ -420,35 +420,151 @@ function Test-DeploymentAuditReady {
     return $false
 }
 
-function Test-NoCurrentDuplicateDeployment {
-    param(
-        [Parameter(Mandatory)][ValidateSet('Application', 'Package', 'TaskSequence', 'SUG')][string]$Type,
-        [Parameter(Mandatory)]$TargetObject,
-        [Parameter(Mandatory)]$Collection,
-        [string]$ProgramName
-    )
+# =============================================================================
+# Site work off the UI thread (Q-143)
+# =============================================================================
+# Every Configuration Manager call of the window runs in a background runspace behind the work dialog of SuiteCommon
+# (Invoke-SuiteUiWork). The dialog has Cancel. A write is never stopped in the middle: the module functions read the
+# Cancel flag between two steps and report what was and was not done. -ReadOnly work is dropped at once on Cancel.
+$script:WorkRunspace = $null
 
-    $duplicate = switch ($Type) {
-        'Application'  { Test-DuplicateDeployment -ApplicationName $TargetObject.LocalizedDisplayName -CollectionName $Collection.Name }
-        'Package'      { Test-DuplicatePackageDeployment -PackageID $TargetObject.PackageID -ProgramName $ProgramName -CollectionName $Collection.Name }
-        'TaskSequence' { Test-DuplicateTaskSequenceDeployment -TaskSequencePackageId $TargetObject.PackageID -CollectionName $Collection.Name }
-        'SUG'          { Test-DuplicateSUGDeployment -SUGName $TargetObject.LocalizedDisplayName -CollectionName $Collection.Name }
+function Invoke-DhWork {
+    param(
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][string]$Message,
+        [Parameter(Mandatory)][scriptblock]$ScriptBlock,
+        [object[]]$ArgumentList = @(),
+        [switch]$ReadOnly,
+        $Owner = $window
+    )
+    if (-not $script:WorkRunspace -or $script:WorkRunspace.RunspaceStateInfo.State -ne 'Opened') {
+        $startText = ''
+        try { $script:WorkRunspace = New-SuiteBgRunspace -ModulePath $__modulePath -LogPath $toolLogPath }
+        catch { $startText = Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'The background session could not start. See the log file.' }
+        if ($startText) {
+            return [PSCustomObject]@{ Result = $null; Error = $startText; ErrorRecord = $null; CancelRequested = $false; Abandoned = $false; ConnectFailed = $false; State = @{} }
+        }
     }
-    $checkFailure = Get-DuplicateCheckFailure -Result $duplicate
-    if ($checkFailure) {
-        $message = ("Could not recheck for a duplicate deployment: {0}. No deployment was created." -f $checkFailure.Error)
-    }
-    elseif ($null -ne $duplicate) {
-        $message = ("A matching deployment now exists on '{0}'. No duplicate was created." -f $Collection.Name)
-    }
-    else {
+    $work = Invoke-SuiteUiWork -Owner $Owner -Runspace $script:WorkRunspace -Title $Title -Message $Message `
+        -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList -ReadOnly:$ReadOnly `
+        -SiteCode ([string]$global:Prefs['SiteCode']) -SMSProvider ([string]$global:Prefs['SMSProvider']) `
+        -OnItem { param($item) Add-LogLine -Message ([string]$item) }
+    if ($work.ConnectFailed) { $script:ConnectedToCM = $false }
+    return $work
+}
+
+function Get-DhWorkErrorText {
+    # The text of a failed work for the window. A failed connection already says what to check.
+    param([Parameter(Mandatory)]$Work, [string]$Fallback = 'The site call failed. See the log file.')
+    if ($Work.ConnectFailed -or -not $Work.ErrorRecord) { return [string]$Work.Error }
+    return (Get-UserErrorText -ErrorRecord $Work.ErrorRecord -LogDetail -Fallback $Fallback)
+}
+
+function Show-DhOutcome {
+    # The one message box of the site work with a title that comes from the caller or from the work.
+    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Message, [string]$Icon = 'Info')
+    [void](Show-ThemedMessage -Owner $window -Title $Title -Message $Message -Buttons OK -Icon $Icon)
+}
+
+function Show-DhReadFailure {
+    # A read that failed or that the user cancelled. Returns $true when the caller must stop.
+    param([Parameter(Mandatory)]$Work, [Parameter(Mandatory)][string]$Action)
+    if ($Work.Abandoned) {
+        $text = ('{0} cancelled. Nothing was changed.' -f $Action)
+        Add-LogLine -Message $text
+        Set-StatusText -Text $text
         return $true
     }
-
-    Add-LogLine -Message $message
-    Set-StatusText -Text 'Deployment blocked by the final duplicate check.'
-    [void](Show-ThemedMessage -Owner $window -Title 'Deployment Blocked' -Message $message -Buttons OK -Icon Warn)
+    if ($Work.Error) {
+        $text = ('{0} failed: {1}' -f $Action, (Get-DhWorkErrorText -Work $Work))
+        Add-LogLine -Message $text
+        Set-StatusText -Text ('{0} failed. See the log.' -f $Action)
+        Show-DhOutcome -Title ('{0} Failed' -f $Action) -Message $text -Icon Error
+        return $true
+    }
     return $false
+}
+
+function Show-DhNotice {
+    # Log line, status text and dialog for a result that the user must see.
+    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Message, [Parameter(Mandatory)][string]$Status, [string]$Icon = 'Warn')
+    Add-LogLine -Message ($Message -replace "(`r?`n)+", ' ')
+    Set-StatusText -Text $Status
+    Show-DhOutcome -Title $Title -Message $Message -Icon $Icon
+}
+
+function Complete-DhDeploymentWork {
+    # Reports the result of one deployment: what was created, what was not, and what is not known.
+    param(
+        [Parameter(Mandatory)]$Work,
+        [Parameter(Mandatory)][ValidateSet('Application', 'Package', 'TaskSequence', 'SUG')][string]$Type
+    )
+    $out = $Work.Result
+    if ($Work.Error) {
+        $why = Get-DhWorkErrorText -Work $Work
+        if ($out -and $out.Outcome -eq 'Creating') {
+            Show-DhNotice -Title 'Deployment Result Not Known' -Status 'Deployment result not known. Check the console.' -Message (
+                "The create call did not finish: {0}`n`nIt is not known whether the deployment exists, and no audit record was written. Check the deployments of the collection in the console before you try again." -f $why)
+        }
+        elseif ($out -and $out.Outcome -eq 'Done') {
+            Show-DhNotice -Title 'Deployment' -Status 'Deployment finished with an error.' -Message ("The deployment call returned, and a later step failed: {0}" -f $why)
+        }
+        else {
+            Show-DhNotice -Title 'Deployment Failed' -Status 'Deployment failed. Nothing was created.' -Icon Error -Message ("Nothing was created: {0}" -f $why)
+        }
+        return
+    }
+    if (-not $out -or $out.Outcome -eq 'Cancelled') {
+        Show-DhNotice -Title 'Deployment Cancelled' -Status 'Deployment cancelled. Nothing was created.' -Icon Info -Message 'The deployment was cancelled before the create call. Nothing was created and no audit record was written.'
+        return
+    }
+    if ($out.Outcome -eq 'Duplicate') {
+        Show-DhNotice -Title 'Deployment Blocked' -Status 'Deployment blocked by the final duplicate check.' -Message $out.Message
+        return
+    }
+    if ($out.Outcome -eq 'AuditBlocked') {
+        Show-DhNotice -Title 'Deployment Blocked' -Status 'Deployment blocked: audit log unavailable.' -Icon Error -Message ("Deployment was blocked because the audit log is not writable at {0}: {1}" -f $script:DeploymentAuditLog, $out.Message)
+        return
+    }
+
+    $result = $out.Result
+    $texts = switch ($Type) {
+        'Application'  { @{ Ok = 'Deployment succeeded. AssignmentID={0}'; Bad = 'Deployment failed: {0}' } }
+        'Package'      { @{ Ok = 'Package deployment succeeded. DeploymentID={0}'; Bad = 'Package deployment failed: {0}' } }
+        'TaskSequence' { @{ Ok = 'Task sequence deployment succeeded. DeploymentID={0}'; Bad = 'Task sequence deployment failed: {0}' } }
+        'SUG'          { @{ Ok = 'SUG deployment succeeded. AssignmentID={0}'; Bad = 'SUG deployment failed: {0}' } }
+    }
+    if ($result.Success) {
+        Add-LogLine -Message ($texts.Ok -f $result.DeploymentID)
+        Set-StatusText -Text 'Deployment succeeded.'
+        $btnDeploy.Visibility = [System.Windows.Visibility]::Collapsed
+        Reset-ValidationUi
+    }
+    else {
+        Add-LogLine -Message ($texts.Bad -f $result.Error)
+        Set-StatusText -Text 'Deployment failed.'
+    }
+    if (-not $out.Audit.Success) { Show-AuditWriteFailure -AuditResult $out.Audit -DeploymentCreated ([bool]$result.Success) -DeploymentID ([string]$result.DeploymentID) }
+    if ($out.CancelLate) {
+        $late = if ($result.Success) { ('Cancel was selected after the create call started. The deployment exists (ID {0}). Delete it in the console if you do not want it.' -f $result.DeploymentID) }
+                else { 'Cancel was selected after the create call started. The create failed.' }
+        Add-LogLine -Message $late
+        [void](Show-ThemedMessage -Owner $window -Title 'Cancel Came After the Create' -Message $late -Buttons OK -Icon Warn)
+    }
+}
+
+function Invoke-DhDeploymentWork {
+    param(
+        [Parameter(Mandatory)][ValidateSet('Application', 'Package', 'TaskSequence', 'SUG')][string]$Type,
+        [Parameter(Mandatory)][hashtable]$Parameters
+    )
+    Set-StatusText -Text 'Deploying...'
+    $work = Invoke-DhWork -Title 'Deploy' -Message 'Checking again for a matching deployment...' `
+        -ArgumentList $Type, $Parameters, $script:DeploymentAuditLog -ScriptBlock {
+            param($State, $Type, $Parameters, $AuditLogPath)
+            [void](Invoke-DhGuardedDeployment -State $State -Type $Type -Parameters $Parameters -AuditLogPath $AuditLogPath)
+        }
+    Complete-DhDeploymentWork -Work $work -Type $Type
 }
 
 # =============================================================================
@@ -702,7 +818,9 @@ function Set-NotificationItems {
 # CM site connect helper
 # =============================================================================
 function Connect-IfNeeded {
-    if ($script:ConnectedToCM -and (Test-CMConnection)) { return $true }
+    # Connects the background session of the window. Each later work connects again by itself when the connection is gone.
+    param($Owner = $window)
+    if ($script:ConnectedToCM) { return $true }
 
     $sc   = [string]$global:Prefs['SiteCode']
     $smsp = [string]$global:Prefs['SMSProvider']
@@ -714,26 +832,26 @@ function Connect-IfNeeded {
 
     Add-LogLine -Message ('Connecting to ConfigMgr site {0} on {1}...' -f $sc, $smsp)
     Set-StatusText -Text 'Connecting...'
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        $ok = Connect-CMSite -SiteCode $sc -SMSProvider $smsp
-    }
-    finally {
-        $window.Cursor = $null
+    $work = Invoke-DhWork -Owner $Owner -ReadOnly -Title 'Connect' -Message ('Connecting to site {0}...' -f $sc) -ScriptBlock {
+        param($State)
+        $State['Result'] = $true
     }
     Update-FooterSite
-    if ($ok) {
+    if ($work.Result -eq $true) {
         $script:ConnectedToCM = $true
         Add-LogLine -Message 'Connected.'
         Set-StatusText -Text ('Connected to {0}.' -f $sc)
         return $true
     }
-    else {
-        $script:ConnectedToCM = $false
-        Add-LogLine -Message 'Failed to connect. Check site code, provider, and ConfigurationManager module.'
-        Set-StatusText -Text 'Connection failed.'
+    $script:ConnectedToCM = $false
+    if ($work.Abandoned) {
+        Add-LogLine -Message 'Connect cancelled.'
+        Set-StatusText -Text 'Connect cancelled.'
         return $false
     }
+    Add-LogLine -Message 'Failed to connect. Check site code, provider, and ConfigurationManager module.'
+    Set-StatusText -Text 'Connection failed.'
+    return $false
 }
 
 # =============================================================================
@@ -1269,12 +1387,9 @@ function Show-CollectionBrowse {
 # =============================================================================
 # Validation in the background
 # =============================================================================
-# The five checks run in a runspace of their own (Invoke-DeploymentValidation): the window shows its glyphs, log lines and
-# status text from the events that come back, and never waits for a Configuration Manager call. The objects that the
-# deploy step reads (name, ID, member count) come back as data.
-$script:ValidationRunspace = $null
-$script:ValidationWork     = $null
-
+# The five checks run in the background runspace (Invoke-DeploymentValidation) behind the work dialog: the window shows its
+# glyphs, log lines and status text from the events that come back, and never waits for a Configuration Manager call. The
+# objects that the deploy step reads (name, ID, member count) come back as data. Cancel drops the checks.
 function Start-ValidationWork {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Starts a read-only background validation.')]
     param(
@@ -1283,7 +1398,6 @@ function Start-ValidationWork {
         [Parameter(Mandatory)][string]$CollectionName,
         [string]$ProgramName = ''
     )
-    if ($script:ValidationWork) { return }
     $sc   = [string]$global:Prefs['SiteCode']
     $smsp = [string]$global:Prefs['SMSProvider']
     if ([string]::IsNullOrWhiteSpace($sc) -or [string]::IsNullOrWhiteSpace($smsp)) {
@@ -1291,39 +1405,31 @@ function Start-ValidationWork {
         Set-StatusText -Text 'Connection not configured.'
         return
     }
-    if (-not $script:ValidationRunspace -or $script:ValidationRunspace.RunspaceStateInfo.State -ne 'Opened') {
-        $script:ValidationRunspace = New-SuiteBgRunspace -ModulePath $__modulePath -LogPath $toolLogPath
-    }
     Set-StatusText -Text 'Validating...'
-    $btnValidate.IsEnabled = $false
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    $script:ValidationWork = Start-SuiteBgWork -Runspace $script:ValidationRunspace `
-        -ArgumentList $sc, $smsp, $Type, $ObjectName, $CollectionName, $ProgramName `
-        -ScriptBlock {
-            param($State, $Site, $Provider, $Type, $ObjectName, $CollectionName, $ProgramName)
-            if (-not (Test-CMConnection)) {
-                if (-not (Connect-CMSite -SiteCode $Site -SMSProvider $Provider)) { throw 'The background session could not connect to the site.' }
-            }
+    $work = Invoke-DhWork -ReadOnly -Title 'Validate' -Message 'Validating...' `
+        -ArgumentList $Type, $ObjectName, $CollectionName, $ProgramName -ScriptBlock {
+            param($State, $Type, $ObjectName, $CollectionName, $ProgramName)
             $State['Result'] = Invoke-DeploymentValidation -Type $Type -ObjectName $ObjectName -CollectionName $CollectionName -ProgramName $ProgramName
-        } `
-        -OnDone { param($state) Complete-ValidationWork -State $state }
-    $script:ValidationWork.State['Request'] = @{ Type = $Type; ObjectName = $ObjectName; CollectionName = $CollectionName; ProgramName = $ProgramName }
+        }
+    Complete-ValidationWork -Work $work -Request @{ Type = $Type; ObjectName = $ObjectName; CollectionName = $CollectionName; ProgramName = $ProgramName }
 }
 
 function Complete-ValidationWork {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Shows the result of a read-only validation.')]
-    param([Parameter(Mandatory)]$State)
-    $script:ValidationWork = $null
-    $window.Cursor = $null
-    $btnValidate.IsEnabled = $true
-    if ($State['Error']) {
-        try { Write-Log -Message ('Validation failed: {0}' -f $State['Error']) -Level ERROR -Quiet } catch { $null = $_ }
+    param([Parameter(Mandatory)]$Work, [Parameter(Mandatory)][hashtable]$Request)
+    if ($Work.Abandoned) {
+        Add-LogLine -Message 'Validation cancelled.'
+        Set-StatusText -Text 'Validation cancelled.'
+        return
+    }
+    if ($Work.Error) {
+        try { Write-Log -Message ('Validation failed: {0}' -f $Work.Error) -Level ERROR -Quiet } catch { $null = $_ }
         Add-LogLine -Message 'Validation failed. The log file has the details.'
         Set-StatusText -Text 'Validation failed. See the log.'
         return
     }
-    $r = $State['Result']
-    $req = $State['Request']
+    $r = $Work.Result
+    $req = $Request
     if ($r.NeedProgram) {
         # A package without a chosen program: fill the dropdown, then go on when the choice is clear.
         if ($cboProgram.Items.Count -eq 0) { Update-PackageProgramDropdown -Programs @($r.Programs) }
@@ -1387,12 +1493,11 @@ $script:InvokeAppsValidate = {
 }
 
 function Update-PackageProgramDropdown {
-    param($Package, [object[]]$Programs)
+    # The programs come from the background read: no Configuration Manager call here.
+    param([object[]]$Programs)
     $cboProgram.Items.Clear()
-    if ($null -eq $Package -and $null -eq $Programs) { return }
-    # With -Programs the list comes from the background validation: no Configuration Manager call here.
-    $programs = if ($PSBoundParameters.ContainsKey('Programs')) { @($Programs) } else { @(Get-CMPackagePrograms -Package $Package) }
-    foreach ($p in $programs) {
+    if ($null -eq $Programs) { return }
+    foreach ($p in @($Programs)) {
         $item = New-Object System.Windows.Controls.ComboBoxItem
         $item.Content = $p.ProgramName
         $item.Tag     = $p
@@ -1474,68 +1579,33 @@ $script:InvokePackagesDeploy = {
         return
     }
 
-    Set-StatusText -Text 'Deploying...'
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        # Read from the Packages-scoped controls (pnlPackageOptions).
-        # Apps-scoped chkOverrideSW/chkRebootOutSW/chkMetered live on
-        # pnlRequiredOptions which is Apps-only, so those were silently
-        # always $false for Packages. Fast/Slow network + Rerun were
-        # never surfaced -- New-CMPackageDeployment was logging two
-        # WARN lines ("-FastNetworkOption is not defined ...") on every
-        # Packages deploy because defaults were used implicitly.
-        $fastNet   = if ($cboPkgFastNetwork.SelectedItem) { [string]$cboPkgFastNetwork.SelectedItem.Tag } else { 'DownloadContentFromDistributionPointAndRunLocally' }
-        $slowNet   = if ($cboPkgSlowNetwork.SelectedItem) { [string]$cboPkgSlowNetwork.SelectedItem.Tag } else { 'DoNotRunProgram' }
-        $rerunBeh  = if ($cboPkgRerun.SelectedItem)       { [string]$cboPkgRerun.SelectedItem.Tag }       else { 'NeverRerunDeployedProgram' }
-        $params = @{
-            Package                    = $script:ValidatedPackage
-            ProgramName                = $script:ValidatedProgram
-            Collection                 = $script:ValidatedCollection
-            DeployPurpose              = $purpose
-            AvailableDateTime          = $available
-            TimeBasedOn                = $timeBasis
-            OverrideServiceWindow      = [bool]$chkPkgOverrideSW.IsChecked
-            RebootOutsideServiceWindow = [bool]$chkPkgRebootOutSW.IsChecked
-            UseMeteredNetwork          = [bool]$chkPkgMetered.IsChecked
-            FastNetworkOption          = $fastNet
-            SlowNetworkOption          = $slowNet
-            RerunBehavior              = $rerunBeh
-        }
-        if ($deadline) { $params['DeadlineDateTime'] = $deadline }
-
-        if (-not (Test-NoCurrentDuplicateDeployment -Type Package -TargetObject $script:ValidatedPackage `
-                -Collection $script:ValidatedCollection -ProgramName $script:ValidatedProgram)) { return }
-        if (-not (Test-DeploymentAuditReady)) { return }
-        $result = Invoke-PackageDeployment @params
-
-        $record = @{
-            DeploymentType     = 'Package'
-            ApplicationName    = $script:ValidatedPackage.Name
-            ApplicationVersion = $script:ValidatedProgram
-            CollectionName     = $script:ValidatedCollection.Name
-            CollectionID       = $script:ValidatedCollection.CollectionID
-            MemberCount        = $script:ValidatedCollection.MemberCount
-            DeployPurpose      = $purpose
-            DeadlineDateTime   = if ($deadline) { $deadline.ToString('yyyy-MM-ddTHH:mm:ss') } else { $null }
-            DeploymentID       = $result.DeploymentID
-            Result             = if ($result.Success) { 'Success' } else { ('Failed: {0}' -f $(if ($result.ErrorDetail) { $result.ErrorDetail } else { $result.Error })) }
-        }
-        $auditResult = Write-DeploymentLog -LogPath $script:DeploymentAuditLog -Record $record
-
-        if ($result.Success) {
-            Add-LogLine -Message ('Package deployment succeeded. DeploymentID={0}' -f $result.DeploymentID)
-            Set-StatusText -Text 'Deployment succeeded.'
-            $btnDeploy.Visibility = [System.Windows.Visibility]::Collapsed
-            Reset-ValidationUi
-        } else {
-            Add-LogLine -Message ('Package deployment failed: {0}' -f $result.Error)
-            Set-StatusText -Text 'Deployment failed.'
-        }
-        if (-not $auditResult.Success) { Show-AuditWriteFailure -AuditResult $auditResult -DeploymentCreated ([bool]$result.Success) -DeploymentID ([string]$result.DeploymentID) }
+    # Read from the Packages-scoped controls (pnlPackageOptions).
+    # Apps-scoped chkOverrideSW/chkRebootOutSW/chkMetered live on
+    # pnlRequiredOptions which is Apps-only, so those were silently
+    # always $false for Packages. Fast/Slow network + Rerun were
+    # never surfaced -- New-CMPackageDeployment was logging two
+    # WARN lines ("-FastNetworkOption is not defined ...") on every
+    # Packages deploy because defaults were used implicitly.
+    $fastNet   = if ($cboPkgFastNetwork.SelectedItem) { [string]$cboPkgFastNetwork.SelectedItem.Tag } else { 'DownloadContentFromDistributionPointAndRunLocally' }
+    $slowNet   = if ($cboPkgSlowNetwork.SelectedItem) { [string]$cboPkgSlowNetwork.SelectedItem.Tag } else { 'DoNotRunProgram' }
+    $rerunBeh  = if ($cboPkgRerun.SelectedItem)       { [string]$cboPkgRerun.SelectedItem.Tag }       else { 'NeverRerunDeployedProgram' }
+    $params = @{
+        Package                    = $script:ValidatedPackage
+        ProgramName                = $script:ValidatedProgram
+        Collection                 = $script:ValidatedCollection
+        DeployPurpose              = $purpose
+        AvailableDateTime          = $available
+        TimeBasedOn                = $timeBasis
+        OverrideServiceWindow      = [bool]$chkPkgOverrideSW.IsChecked
+        RebootOutsideServiceWindow = [bool]$chkPkgRebootOutSW.IsChecked
+        UseMeteredNetwork          = [bool]$chkPkgMetered.IsChecked
+        FastNetworkOption          = $fastNet
+        SlowNetworkOption          = $slowNet
+        RerunBehavior              = $rerunBeh
     }
-    finally {
-        $window.Cursor = $null
-    }
+    if ($deadline) { $params['DeadlineDateTime'] = $deadline }
+
+    Invoke-DhDeploymentWork -Type 'Package' -Parameters $params
 }
 
 # =============================================================================
@@ -1607,64 +1677,28 @@ $script:InvokeSUGDeploy = {
         return
     }
 
-    Set-StatusText -Text 'Deploying...'
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        # Read from the SUG-scoped checkboxes (pnlSUGOptions). The
-        # apps-scoped chkOverrideSW / chkRebootOutSW / chkMetered live
-        # on pnlRequiredOptions which is collapsed whenever Type=SUG,
-        # so their IsChecked was always the default -- the SUG deploy
-        # was silently ignoring these three bools for every run.
-        $params = @{
-            SUG                          = $script:ValidatedSUG
-            Collection                   = $script:ValidatedCollection
-            DeployPurpose                = $purpose
-            AvailableDateTime            = $available
-            TimeBasedOn                  = $timeBasis
-            UserNotification             = $notifTag
-            SoftwareInstallation         = [bool]$chkSugOverrideSW.IsChecked
-            AllowRestart                 = [bool]$chkSugAllowRestart.IsChecked
-            UseMeteredNetwork            = [bool]$chkSugMetered.IsChecked
-            AllowBoundaryFallback        = [bool]$chkBoundaryFallback.IsChecked
-            DownloadFromMicrosoftUpdate  = [bool]$chkMSFallback.IsChecked
-            RequirePostRebootFullScan    = [bool]$chkFullScan.IsChecked
-        }
-        if ($deadline) { $params['DeadlineDateTime'] = $deadline }
-
-        if (-not (Test-NoCurrentDuplicateDeployment -Type SUG -TargetObject $script:ValidatedSUG `
-                -Collection $script:ValidatedCollection)) { return }
-        if (-not (Test-DeploymentAuditReady)) { return }
-        $result = Invoke-SUGDeployment @params
-
-        $preview = Get-DeploymentPreview -TargetObject $script:ValidatedSUG -Collection $script:ValidatedCollection -DeploymentType 'SUG'
-        $record = @{
-            DeploymentType     = 'SUG'
-            ApplicationName    = $preview.ApplicationName
-            ApplicationVersion = $preview.ApplicationVersion
-            CollectionName     = $preview.CollectionName
-            CollectionID       = $preview.CollectionID
-            MemberCount        = $preview.MemberCount
-            DeployPurpose      = $purpose
-            DeadlineDateTime   = if ($deadline) { $deadline.ToString('yyyy-MM-ddTHH:mm:ss') } else { $null }
-            DeploymentID       = $result.DeploymentID
-            Result             = if ($result.Success) { 'Success' } else { ('Failed: {0}' -f $(if ($result.ErrorDetail) { $result.ErrorDetail } else { $result.Error })) }
-        }
-        $auditResult = Write-DeploymentLog -LogPath $script:DeploymentAuditLog -Record $record
-
-        if ($result.Success) {
-            Add-LogLine -Message ('SUG deployment succeeded. AssignmentID={0}' -f $result.DeploymentID)
-            Set-StatusText -Text 'Deployment succeeded.'
-            $btnDeploy.Visibility = [System.Windows.Visibility]::Collapsed
-            Reset-ValidationUi
-        } else {
-            Add-LogLine -Message ('SUG deployment failed: {0}' -f $result.Error)
-            Set-StatusText -Text 'Deployment failed.'
-        }
-        if (-not $auditResult.Success) { Show-AuditWriteFailure -AuditResult $auditResult -DeploymentCreated ([bool]$result.Success) -DeploymentID ([string]$result.DeploymentID) }
+    # Read from the SUG-scoped checkboxes (pnlSUGOptions). The
+    # apps-scoped chkOverrideSW / chkRebootOutSW / chkMetered live
+    # on pnlRequiredOptions which is collapsed whenever Type=SUG,
+    # so their IsChecked was always the default -- the SUG deploy
+    # was silently ignoring these three bools for every run.
+    $params = @{
+        SUG                          = $script:ValidatedSUG
+        Collection                   = $script:ValidatedCollection
+        DeployPurpose                = $purpose
+        AvailableDateTime            = $available
+        TimeBasedOn                  = $timeBasis
+        UserNotification             = $notifTag
+        SoftwareInstallation         = [bool]$chkSugOverrideSW.IsChecked
+        AllowRestart                 = [bool]$chkSugAllowRestart.IsChecked
+        UseMeteredNetwork            = [bool]$chkSugMetered.IsChecked
+        AllowBoundaryFallback        = [bool]$chkBoundaryFallback.IsChecked
+        DownloadFromMicrosoftUpdate  = [bool]$chkMSFallback.IsChecked
+        RequirePostRebootFullScan    = [bool]$chkFullScan.IsChecked
     }
-    finally {
-        $window.Cursor = $null
-    }
+    if ($deadline) { $params['DeadlineDateTime'] = $deadline }
+
+    Invoke-DhDeploymentWork -Type 'SUG' -Parameters $params
 }
 
 # =============================================================================
@@ -1729,61 +1763,26 @@ $script:InvokeTaskSequencesDeploy = {
         return
     }
 
-    Set-StatusText -Text 'Deploying...'
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        # Same refactor as SUG: read from the TS-scoped checkboxes
-        # (pnlTaskSequenceOptions). The apps-scoped trio lives on
-        # pnlRequiredOptions which is collapsed whenever Type=TS, so
-        # reading chkOverrideSW/chkRebootOutSW/chkMetered here was
-        # silently always $false.
-        $params = @{
-            TaskSequence               = $script:ValidatedTaskSequence
-            Collection                 = $script:ValidatedCollection
-            DeployPurpose              = $purpose
-            AvailableDateTime          = $available
-            Availability               = $avail
-            TimeBasedOn                = $timeBasis
-            ShowTaskSequenceProgress   = [bool]$chkShowProgress.IsChecked
-            OverrideServiceWindow      = [bool]$chkTsOverrideSW.IsChecked
-            RebootOutsideServiceWindow = [bool]$chkTsRebootOutSW.IsChecked
-            UseMeteredNetwork          = [bool]$chkTsMetered.IsChecked
-        }
-        if ($deadline) { $params['DeadlineDateTime'] = $deadline }
-
-        if (-not (Test-NoCurrentDuplicateDeployment -Type TaskSequence -TargetObject $script:ValidatedTaskSequence `
-                -Collection $script:ValidatedCollection)) { return }
-        if (-not (Test-DeploymentAuditReady)) { return }
-        $result = Invoke-TaskSequenceDeployment @params
-
-        $record = @{
-            DeploymentType     = 'TaskSequence'
-            ApplicationName    = $script:ValidatedTaskSequence.Name
-            ApplicationVersion = $avail
-            CollectionName     = $script:ValidatedCollection.Name
-            CollectionID       = $script:ValidatedCollection.CollectionID
-            MemberCount        = $script:ValidatedCollection.MemberCount
-            DeployPurpose      = $purpose
-            DeadlineDateTime   = if ($deadline) { $deadline.ToString('yyyy-MM-ddTHH:mm:ss') } else { $null }
-            DeploymentID       = $result.DeploymentID
-            Result             = if ($result.Success) { 'Success' } else { ('Failed: {0}' -f $(if ($result.ErrorDetail) { $result.ErrorDetail } else { $result.Error })) }
-        }
-        $auditResult = Write-DeploymentLog -LogPath $script:DeploymentAuditLog -Record $record
-
-        if ($result.Success) {
-            Add-LogLine -Message ('Task sequence deployment succeeded. DeploymentID={0}' -f $result.DeploymentID)
-            Set-StatusText -Text 'Deployment succeeded.'
-            $btnDeploy.Visibility = [System.Windows.Visibility]::Collapsed
-            Reset-ValidationUi
-        } else {
-            Add-LogLine -Message ('Task sequence deployment failed: {0}' -f $result.Error)
-            Set-StatusText -Text 'Deployment failed.'
-        }
-        if (-not $auditResult.Success) { Show-AuditWriteFailure -AuditResult $auditResult -DeploymentCreated ([bool]$result.Success) -DeploymentID ([string]$result.DeploymentID) }
+    # Same refactor as SUG: read from the TS-scoped checkboxes
+    # (pnlTaskSequenceOptions). The apps-scoped trio lives on
+    # pnlRequiredOptions which is collapsed whenever Type=TS, so
+    # reading chkOverrideSW/chkRebootOutSW/chkMetered here was
+    # silently always $false.
+    $params = @{
+        TaskSequence               = $script:ValidatedTaskSequence
+        Collection                 = $script:ValidatedCollection
+        DeployPurpose              = $purpose
+        AvailableDateTime          = $available
+        Availability               = $avail
+        TimeBasedOn                = $timeBasis
+        ShowTaskSequenceProgress   = [bool]$chkShowProgress.IsChecked
+        OverrideServiceWindow      = [bool]$chkTsOverrideSW.IsChecked
+        RebootOutsideServiceWindow = [bool]$chkTsRebootOutSW.IsChecked
+        UseMeteredNetwork          = [bool]$chkTsMetered.IsChecked
     }
-    finally {
-        $window.Cursor = $null
-    }
+    if ($deadline) { $params['DeadlineDateTime'] = $deadline }
+
+    Invoke-DhDeploymentWork -Type 'TaskSequence' -Parameters $params
 }
 
 $script:InvokeAppsDeploy = {
@@ -1843,67 +1842,36 @@ $script:InvokeAppsDeploy = {
         return
     }
 
-    Set-StatusText -Text 'Deploying...'
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        $params = @{
-            Application                = $script:ValidatedApp
-            Collection                 = $script:ValidatedCollection
-            DeployPurpose              = $purpose
-            AvailableDateTime          = $available
-            TimeBasedOn                = $timeBasis
-            UserNotification           = $notifTag
-            OverrideServiceWindow      = [bool]$chkOverrideSW.IsChecked
-            RebootOutsideServiceWindow = [bool]$chkRebootOutSW.IsChecked
-            UseMeteredNetwork          = [bool]$chkMetered.IsChecked
-        }
-        if ($deadline) { $params['DeadlineDateTime'] = $deadline }
-
-        if (-not (Test-NoCurrentDuplicateDeployment -Type Application -TargetObject $script:ValidatedApp `
-                -Collection $script:ValidatedCollection)) { return }
-        if (-not (Test-DeploymentAuditReady)) { return }
-        $result = Invoke-ApplicationDeployment @params
-
-        $preview = Get-DeploymentPreview -TargetObject $script:ValidatedApp -Collection $script:ValidatedCollection -DeploymentType 'Application'
-        $record = @{
-            DeploymentType     = 'Application'
-            ApplicationName    = $preview.ApplicationName
-            ApplicationVersion = $preview.ApplicationVersion
-            CollectionName     = $preview.CollectionName
-            CollectionID       = $preview.CollectionID
-            MemberCount        = $preview.MemberCount
-            DeployPurpose      = $purpose
-            DeadlineDateTime   = if ($deadline) { $deadline.ToString('yyyy-MM-ddTHH:mm:ss') } else { $null }
-            DeploymentID       = $result.DeploymentID
-            Result             = if ($result.Success) { 'Success' } else { ('Failed: {0}' -f $(if ($result.ErrorDetail) { $result.ErrorDetail } else { $result.Error })) }
-        }
-        $auditResult = Write-DeploymentLog -LogPath $script:DeploymentAuditLog -Record $record
-
-        if ($result.Success) {
-            Add-LogLine -Message ('Deployment succeeded. AssignmentID={0}' -f $result.DeploymentID)
-            Set-StatusText -Text 'Deployment succeeded.'
-            $btnDeploy.Visibility = [System.Windows.Visibility]::Collapsed
-            Reset-ValidationUi
-        } else {
-            Add-LogLine -Message ('Deployment failed: {0}' -f $result.Error)
-            Set-StatusText -Text 'Deployment failed.'
-        }
-        if (-not $auditResult.Success) { Show-AuditWriteFailure -AuditResult $auditResult -DeploymentCreated ([bool]$result.Success) -DeploymentID ([string]$result.DeploymentID) }
+    $params = @{
+        Application                = $script:ValidatedApp
+        Collection                 = $script:ValidatedCollection
+        DeployPurpose              = $purpose
+        AvailableDateTime          = $available
+        TimeBasedOn                = $timeBasis
+        UserNotification           = $notifTag
+        OverrideServiceWindow      = [bool]$chkOverrideSW.IsChecked
+        RebootOutsideServiceWindow = [bool]$chkRebootOutSW.IsChecked
+        UseMeteredNetwork          = [bool]$chkMetered.IsChecked
     }
-    finally {
-        $window.Cursor = $null
-    }
+    if ($deadline) { $params['DeadlineDateTime'] = $deadline }
+
+    Invoke-DhDeploymentWork -Type 'Application' -Parameters $params
 }
 
 # =============================================================================
 # Distribution point groups: cache + picker + distribute
 # =============================================================================
 function Get-DPGroupsLoaded {
-    param([switch]$ForceReload)
+    param([switch]$ForceReload, $Owner = $window)
     if ($ForceReload) { $global:DPGroupsCache = $null }
     if ($null -ne $global:DPGroupsCache) { return $global:DPGroupsCache }
-    if (-not (Connect-IfNeeded)) { return @() }
-    $names = @(Get-DPGroupList | ForEach-Object { [string]$_.Name })
+    if (-not (Connect-IfNeeded -Owner $Owner)) { return @() }
+    $work = Invoke-DhWork -Owner $Owner -ReadOnly -Title 'Distribution Point Groups' -Message 'Reading the distribution point groups...' -ScriptBlock {
+        param($State)
+        $State['Result'] = @(Get-DPGroupList | ForEach-Object { [string]$_.Name })
+    }
+    if (Show-DhReadFailure -Work $work -Action 'Distribution point group load') { return @() }
+    $names = @($work.Result)
     $global:DPGroupsCache = $names
     Add-LogLine -Message ('Loaded {0} distribution point group(s).' -f $names.Count)
     return $names
@@ -1923,19 +1891,106 @@ function Update-DPPickerButtonLabel {
     }
 }
 
-function Get-CurrentDistributionTarget {
-    # Look up the target object by what's currently in the textbox,
-    # so the DP picker can pre-check already-targeted groups even if
-    # the user hasn't clicked Validate yet.
-    $name = $txtTargetName.Text
-    if ($null -ne $name) { $name = $name.Trim() }
-    if ([string]::IsNullOrWhiteSpace($name)) { return $null }
-    switch ($script:CurrentType) {
-        'Apps'          { return Test-ApplicationExists -ApplicationName $name }
-        'Packages'      { return Test-PackageExists     -PackageName     $name }
-        'TaskSequences' { return Test-TaskSequenceExists -TaskSequenceName $name }
-        default         { return $null }
+function Update-PackageProgramList {
+    # Reads the programs of the picked package and fills the program list.
+    param([Parameter(Mandatory)][string]$PackageName)
+    $work = Invoke-DhWork -ReadOnly -Title 'Package Programs' -Message 'Reading the programs of the package...' -ArgumentList $PackageName -ScriptBlock {
+        param($State, $Name)
+        $State['Result'] = Get-DhPackageProgramList -PackageName $Name
     }
+    if (Show-DhReadFailure -Work $work -Action 'Program read') { return }
+    if ($work.Result.Found) { Update-PackageProgramDropdown -Programs @($work.Result.Programs) }
+}
+
+function Invoke-DhDpPicker {
+    if (-not (Connect-IfNeeded)) { return }
+    $name = ([string]$txtTargetName.Text).Trim()
+    $cached = $global:DPGroupsCache
+    $work = Invoke-DhWork -ReadOnly -Title 'Distribution Point Groups' -Message 'Reading...' `
+        -ArgumentList $script:CurrentType, $name, $cached -ScriptBlock {
+            param($State, $Workflow, $Name, $Groups)
+            $State['Result'] = Get-DhDpPickerData -State $State -Workflow $Workflow -Name $Name -Groups $Groups
+        }
+    if (Show-DhReadFailure -Work $work -Action 'Distribution point group load') { return }
+    $data = $work.Result
+    if (-not $data.Found) {
+        Add-LogLine -Message ('Enter a valid {0} name before picking distribution point groups.' -f $script:CurrentType)
+        return
+    }
+    if ($null -eq $global:DPGroupsCache) {
+        $global:DPGroupsCache = @($data.Groups)
+        Add-LogLine -Message ('Loaded {0} distribution point group(s).' -f @($data.Groups).Count)
+    }
+    $groups = @($global:DPGroupsCache)
+    if ($groups.Count -eq 0) {
+        Add-LogLine -Message 'No distribution point groups found in this site.'
+        return
+    }
+    $picked = Show-DPGroupPickerDialog -Owner $window -AllGroupNames $groups `
+        -PreSelected $global:SelectedDPGroups `
+        -AlreadyTargeted @($data.AlreadyTargeted)
+    if ($null -ne $picked) {
+        $global:SelectedDPGroups = @($picked)
+        Update-DPPickerButtonLabel
+        if (@($picked).Count -gt 0) {
+            Add-LogLine -Message ('Distribution point groups selected: {0}' -f ($picked -join ', '))
+        }
+    }
+}
+
+function Invoke-DhDistribute {
+    if (@($global:SelectedDPGroups).Count -eq 0) {
+        Add-LogLine -Message 'Select one or more distribution point groups first.'
+        return
+    }
+    if (-not (Get-CurrentDistributionType)) { return }
+    $name = ([string]$txtTargetName.Text).Trim()
+    if (-not $name) {
+        Add-LogLine -Message ('Enter a valid {0} name before distributing.' -f $script:CurrentType)
+        return
+    }
+    if (-not (Connect-IfNeeded)) { return }
+
+    Set-StatusText -Text 'Distributing content...'
+    $groups = [string[]]@($global:SelectedDPGroups)
+    $work = Invoke-DhWork -Title 'Distribute Content' -Message 'Distributing content...' `
+        -ArgumentList $script:CurrentType, $name, $groups -ScriptBlock {
+            param($State, $Workflow, $Name, $Groups)
+            [void](Invoke-DhContentDistribution -State $State -Workflow $Workflow -Name $Name -DPGroupNames $Groups)
+        }
+    $out = $work.Result
+    if ($out -and -not $out.Found -and -not $work.Error -and -not $work.CancelRequested) {
+        Add-LogLine -Message ('Enter a valid {0} name before distributing.' -f $script:CurrentType)
+        Set-StatusText -Text 'Nothing was distributed.'
+        return
+    }
+    $results = @(if ($out) { $out.Results })
+    $sent = @($results | Where-Object { $_.Success } | ForEach-Object { [string]$_.Group })
+    $failed = @($results | Where-Object { -not $_.Success } | ForEach-Object { [string]$_.Group })
+    $notSent = @(if ($out) { $out.NotSent } else { $groups })
+    if ($results.Count -gt 0) { Add-LogLine -Message ('Distribution submitted: {0} succeeded, {1} failed.' -f $sent.Count, $failed.Count) }
+    # Invalidate previous validation so the user re-checks with fresh distribution status
+    if ($results.Count -gt 0 -and $script:AllChecksPassed) { Reset-ValidationUi }
+
+    $lists = "Sent: {0}`nFailed: {1}`nNot sent: {2}" -f $(if ($sent.Count) { $sent -join ', ' } else { 'none' }),
+        $(if ($failed.Count) { $failed -join ', ' } else { 'none' }), $(if ($notSent.Count) { $notSent -join ', ' } else { 'none' })
+    if ($work.Error) {
+        $unknown = if ($out -and $out.Current) { ("`nResult not known: {0}. Check the content status in the console." -f $out.Current) } else { '' }
+        Show-DhNotice -Title 'Distribution Stopped' -Status 'Distribution stopped by an error.' -Icon Error -Message (
+            "The distribution stopped: {0}`n`n{1}{2}" -f (Get-DhWorkErrorText -Work $work), $lists, $unknown)
+        return
+    }
+    if (-not $out -or $out.Cancelled) {
+        Show-DhNotice -Title 'Distribution Cancelled' -Status ('Distribution cancelled. {0} group(s) not sent.' -f $notSent.Count) -Message (
+            "The distribution was cancelled. The content that was sent stays on those groups.`n`n{0}" -f $lists)
+        return
+    }
+    if ($failed.Count -eq 0) {
+        Set-StatusText -Text ('Distribution submitted for {0} distribution point group(s).' -f $sent.Count)
+    } else {
+        Set-StatusText -Text ('Distribution completed with {0} failure(s). See log.' -f $failed.Count)
+    }
+    if ($work.CancelRequested) { Add-LogLine -Message 'Cancel was selected during the last group. Every selected group was sent to the site.' }
 }
 
 function Get-CurrentDistributionType {
@@ -1998,7 +2053,7 @@ function Show-DPGroupPickerDialog {
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <StackPanel Orientation="Horizontal">
-                        <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center"/>
+                        <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" ToolTip="Check to distribute the content to this group."/>
                         <TextBlock Text="{Binding Name}" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
                         <TextBlock Text="{Binding Badge}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" Opacity="0.8"/>
                     </StackPanel>
@@ -2115,6 +2170,7 @@ function New-ConnectionPanel {
     [void]$g.Children.Add($lblSite)
 
     $txtSite = New-Object System.Windows.Controls.TextBox
+    $txtSite.ToolTip = 'The three-character code of the ConfigMgr site.'
     $txtSite.Name = 'txtSiteCode'
     $txtSite.Text = [string]$global:Prefs['SiteCode']
     $txtSite.FontSize = 12
@@ -2144,6 +2200,7 @@ function New-ConnectionPanel {
     [void]$g.Children.Add($lblProv)
 
     $txtProv = New-Object System.Windows.Controls.TextBox
+    $txtProv.ToolTip = 'The FQDN of the server that runs the SMS Provider of the site.'
     $txtProv.Name = 'txtSmsProvider'
     $txtProv.Text = [string]$global:Prefs['SMSProvider']
     $txtProv.FontSize = 12
@@ -2181,6 +2238,7 @@ function New-ConnectionPanel {
     [void]$grid.Children.Add($dpStatus)
 
     $dpBtn = New-Object System.Windows.Controls.Button
+    $dpBtn.ToolTip = 'Get the list of distribution point groups from the site again.'
     $dpBtn.Name = 'btnReloadDPGroups'
     $dpBtn.Content = 'Reload DP Groups'
     $dpBtn.MinWidth = 160
@@ -2197,16 +2255,19 @@ function New-ConnectionPanel {
     # script-scope callee in a PLAIN local scriptblock; plain scriptblocks
     # carry the main-script SessionState at creation, so invoking them via
     # '&' resolves script functions and lands $script: writes correctly.
-    $connectIfNeededCall  = { Connect-IfNeeded }
-    $dpGroupsReloadCall   = { Get-DPGroupsLoaded -ForceReload }
+    $connectIfNeededCall  = { param($Owner) Connect-IfNeeded -Owner $Owner }
+    $dpGroupsReloadCall   = { param($Owner) Get-DPGroupsLoaded -ForceReload -Owner $Owner }
     $updateDpPickerCall   = { Update-DPPickerButtonLabel }
     $updateDpStatus = {
         param($groups)
         $dpStatus.Text = ('Cached: {0} group(s).' -f @($groups).Count)
     }.GetNewClosure()
     $dpBtn.Add_Click({
-        if (-not (& $connectIfNeededCall)) { return }
-        $groups = & $dpGroupsReloadCall
+        $owner = [System.Windows.Window]::GetWindow($dpStatus)
+        if (-not (& $connectIfNeededCall $owner)) { return }
+        $groups = & $dpGroupsReloadCall $owner
+        # A cancelled or failed reload leaves no cache. The selection stays as it was.
+        if ($null -eq $global:DPGroupsCache) { return }
         & $updateDpStatus $groups
         # If the user had selections that no longer exist after reload, prune them
         if (@($global:SelectedDPGroups).Count -gt 0) {
@@ -2276,6 +2337,7 @@ function New-LoggingPanel {
     [void]$grid.Children.Add($lblTool)
 
     $toolTxt = New-Object System.Windows.Controls.TextBox
+    $toolTxt.ToolTip = 'The log file of this session, in a read-only box.'
     $toolTxt.Name = 'txtToolLog'
     $toolTxt.Text = $toolLogPath
     $toolTxt.IsReadOnly = $true
@@ -2296,6 +2358,7 @@ function New-LoggingPanel {
     $row = New-Object System.Windows.Controls.DockPanel
     $row.LastChildFill = $true
     $auditBtn = New-Object System.Windows.Controls.Button
+    $auditBtn.ToolTip = 'Pick the file of the deployment audit log.'
     $auditBtn.Name = 'btnBrowseAuditLog'
     $auditBtn.Content = 'Browse...'
     $auditBtn.Margin = '8,0,0,0'
@@ -2351,6 +2414,7 @@ function New-LoggingPanel {
     $runsRow = New-Object System.Windows.Controls.DockPanel
     $runsRow.LastChildFill = $true
     $runsBtn = New-Object System.Windows.Controls.Button
+    $runsBtn.ToolTip = 'Pick the folder of the ring run files.'
     $runsBtn.Name = 'btnBrowseRingRuns'
     $runsBtn.Content = 'Browse...'
     $runsBtn.Margin = '8,0,0,0'
@@ -2516,6 +2580,7 @@ function New-HistoryPanel {
     $btnRow.Orientation = 'Horizontal'
 
     $btnCsv = New-Object System.Windows.Controls.Button
+    $btnCsv.ToolTip = 'Save the deployment records of the audit log to a CSV file.'
     $btnCsv.Name = 'btnExportCsv'
     $btnCsv.Content = 'Export CSV...'
     $btnCsv.MinWidth = 120
@@ -2525,6 +2590,7 @@ function New-HistoryPanel {
     [void]$btnRow.Children.Add($btnCsv)
 
     $btnHtml = New-Object System.Windows.Controls.Button
+    $btnHtml.ToolTip = 'Save the deployment records of the audit log to an HTML file.'
     $btnHtml.Name = 'btnExportHtml'
     $btnHtml.Content = 'Export HTML...'
     $btnHtml.MinWidth = 120
@@ -2621,6 +2687,7 @@ function New-TemplatesPanel {
     [System.Windows.Controls.DockPanel]::SetDock($tb, 'Top')
 
     $btnNew = New-Object System.Windows.Controls.Button
+    $btnNew.ToolTip = 'Clear the form to make a new deployment template.'
     $btnNew.Name = 'btnNew'
     $btnNew.Content = 'New'; $btnNew.Margin = '0,0,4,0'
     [MahApps.Metro.Controls.ControlsHelper]::SetContentCharacterCasing($btnNew, [System.Windows.Controls.CharacterCasing]::Normal)
@@ -2628,6 +2695,7 @@ function New-TemplatesPanel {
     [void]$tb.Children.Add($btnNew)
 
     $btnDup = New-Object System.Windows.Controls.Button
+    $btnDup.ToolTip = 'Copy the selected deployment template.'
     $btnDup.Name = 'btnDup'
     $btnDup.Content = 'Duplicate'; $btnDup.Margin = '0,0,4,0'
     [MahApps.Metro.Controls.ControlsHelper]::SetContentCharacterCasing($btnDup, [System.Windows.Controls.CharacterCasing]::Normal)
@@ -2635,6 +2703,7 @@ function New-TemplatesPanel {
     [void]$tb.Children.Add($btnDup)
 
     $btnDel = New-Object System.Windows.Controls.Button
+    $btnDel.ToolTip = 'Delete the file of the selected deployment template.'
     $btnDel.Name = 'btnDelete'
     $btnDel.Content = 'Delete'
     [MahApps.Metro.Controls.ControlsHelper]::SetContentCharacterCasing($btnDel, [System.Windows.Controls.CharacterCasing]::Normal)
@@ -2644,6 +2713,7 @@ function New-TemplatesPanel {
     [void]$left.Children.Add($tb)
 
     $list = New-Object System.Windows.Controls.ListBox
+    $list.ToolTip = 'The saved deployment templates; select one to edit it.'
     $list.Name = 'lstTemplates'
     $list.FontSize = 12
     $list.BorderThickness = '1'
@@ -2674,6 +2744,7 @@ function New-TemplatesPanel {
     [System.Windows.Controls.Grid]::SetRow($lblName, 0); [System.Windows.Controls.Grid]::SetColumn($lblName, 0)
     [void]$form.Children.Add($lblName)
     $txtName = New-Object System.Windows.Controls.TextBox
+    $txtName.ToolTip = 'The name of the deployment template.'
     $txtName.Name = 'txtName'
     $txtName.FontSize = 12; $txtName.Height = 32; $txtName.VerticalContentAlignment = 'Center'; $txtName.Margin = '0,4,0,4'
     [MahApps.Metro.Controls.TextBoxHelper]::SetWatermark($txtName, 'For example, Workstations - Pilot (Available)')
@@ -2686,12 +2757,14 @@ function New-TemplatesPanel {
     [System.Windows.Controls.Grid]::SetRow($lblColl, 1); [System.Windows.Controls.Grid]::SetColumn($lblColl, 0)
     [void]$form.Children.Add($lblColl)
     $txtColl = New-Object System.Windows.Controls.TextBox
+    $txtColl.ToolTip = 'The device collection that the template fills in on the deployment form.'
     $txtColl.Name = 'txtColl'
     $txtColl.FontSize = 12; $txtColl.Height = 32; $txtColl.VerticalContentAlignment = 'Center'; $txtColl.Margin = '0,4,0,4'
     [MahApps.Metro.Controls.TextBoxHelper]::SetWatermark($txtColl, 'Device collection name')
     [System.Windows.Controls.Grid]::SetRow($txtColl, 1); [System.Windows.Controls.Grid]::SetColumn($txtColl, 1)
     [void]$form.Children.Add($txtColl)
     $btnBrowseColl = New-Object System.Windows.Controls.Button
+    $btnBrowseColl.ToolTip = 'Pick the device collection from the site.'
     $btnBrowseColl.Name = 'btnBrowseColl'
     $btnBrowseColl.Content = 'Browse...'; $btnBrowseColl.Margin = '8,4,0,4'
     [MahApps.Metro.Controls.ControlsHelper]::SetContentCharacterCasing($btnBrowseColl, [System.Windows.Controls.CharacterCasing]::Normal)
@@ -2707,11 +2780,13 @@ function New-TemplatesPanel {
     $pnlPurp = New-Object System.Windows.Controls.StackPanel
     $pnlPurp.Orientation = 'Horizontal'; $pnlPurp.Margin = '0,4,0,4'
     $rAvail = New-Object System.Windows.Controls.RadioButton
+    $rAvail.ToolTip = 'Users can install the deployment from Software Center.'
     $rAvail.Name = 'rAvail'
     $rAvail.Content = 'Available'; $rAvail.GroupName = 'TplPurpose'; $rAvail.IsChecked = $true
     $rAvail.FontSize = 12; $rAvail.VerticalAlignment = 'Center'; $rAvail.Margin = '0,0,16,0'
     [void]$pnlPurp.Children.Add($rAvail)
     $rReq = New-Object System.Windows.Controls.RadioButton
+    $rReq.ToolTip = 'ConfigMgr installs the deployment by the deadline.'
     $rReq.Name = 'rReq'
     $rReq.Content = 'Required'; $rReq.GroupName = 'TplPurpose'
     $rReq.FontSize = 12; $rReq.VerticalAlignment = 'Center'
@@ -2725,6 +2800,7 @@ function New-TemplatesPanel {
     [System.Windows.Controls.Grid]::SetRow($lblNot, 3); [System.Windows.Controls.Grid]::SetColumn($lblNot, 0)
     [void]$form.Children.Add($lblNot)
     $cboNot = New-Object System.Windows.Controls.ComboBox
+    $cboNot.ToolTip = 'What users see on the device for the deployment.'
     $cboNot.Name = 'cboNot'
     $cboNot.FontSize = 12; $cboNot.Height = 32; $cboNot.VerticalContentAlignment = 'Center'; $cboNot.Margin = '0,4,0,4'
     foreach ($n in @(
@@ -2748,11 +2824,13 @@ function New-TemplatesPanel {
     $pnlTime = New-Object System.Windows.Controls.StackPanel
     $pnlTime.Orientation = 'Horizontal'; $pnlTime.Margin = '0,4,0,4'
     $rLocal = New-Object System.Windows.Controls.RadioButton
+    $rLocal.ToolTip = 'The deployment times use the local time of each device.'
     $rLocal.Name = 'rLocal'
     $rLocal.Content = 'Local time'; $rLocal.GroupName = 'TplTime'; $rLocal.IsChecked = $true
     $rLocal.FontSize = 12; $rLocal.VerticalAlignment = 'Center'; $rLocal.Margin = '0,0,16,0'
     [void]$pnlTime.Children.Add($rLocal)
     $rUtc = New-Object System.Windows.Controls.RadioButton
+    $rUtc.ToolTip = 'The deployment times are in UTC for every device.'
     $rUtc.Name = 'rUtc'
     $rUtc.Content = 'UTC'; $rUtc.GroupName = 'TplTime'
     $rUtc.FontSize = 12; $rUtc.VerticalAlignment = 'Center'
@@ -2766,6 +2844,7 @@ function New-TemplatesPanel {
     [System.Windows.Controls.Grid]::SetRow($lblDead, 5); [System.Windows.Controls.Grid]::SetColumn($lblDead, 0)
     [void]$form.Children.Add($lblDead)
     $txtDead = New-Object System.Windows.Controls.TextBox
+    $txtDead.ToolTip = 'Hours from the available time to the deadline, or 0 for no deadline.'
     $txtDead.Name = 'txtDead'
     $txtDead.FontSize = 12; $txtDead.Height = 32; $txtDead.VerticalContentAlignment = 'Center'; $txtDead.Margin = '0,4,0,4'
     $txtDead.Width = 80; $txtDead.HorizontalAlignment = 'Left'; $txtDead.Text = '0'
@@ -2775,17 +2854,18 @@ function New-TemplatesPanel {
     # Row 6: Checkboxes (WrapPanel so they flow on narrow editors)
     $chkPane = New-Object System.Windows.Controls.WrapPanel
     $chkPane.Margin = '0,6,0,0'
-    $chkOverride = New-Object System.Windows.Controls.CheckBox; $chkOverride.Name = 'chkOverride'; $chkOverride.Content = 'Override maintenance window'; $chkOverride.FontSize = 12; $chkOverride.Margin = '0,0,12,6'; [void]$chkPane.Children.Add($chkOverride)
-    $chkReboot   = New-Object System.Windows.Controls.CheckBox; $chkReboot.Name = 'chkReboot';     $chkReboot.Content   = 'Allow restart outside maintenance window'; $chkReboot.FontSize   = 12; $chkReboot.Margin   = '0,0,12,6'; [void]$chkPane.Children.Add($chkReboot)
-    $chkMetered  = New-Object System.Windows.Controls.CheckBox; $chkMetered.Name = 'chkMetered';   $chkMetered.Content  = 'Allow download on metered network'; $chkMetered.FontSize  = 12; $chkMetered.Margin  = '0,0,12,6'; [void]$chkPane.Children.Add($chkMetered)
-    $chkMsUpd    = New-Object System.Windows.Controls.CheckBox; $chkMsUpd.Name = 'chkMsUpd';       $chkMsUpd.Content    = 'Fall back to Microsoft Update'; $chkMsUpd.FontSize    = 12; $chkMsUpd.Margin    = '0,0,12,6'; [void]$chkPane.Children.Add($chkMsUpd)
-    $chkBoundary = New-Object System.Windows.Controls.CheckBox; $chkBoundary.Name = 'chkBoundary'; $chkBoundary.Content = 'Allow fallback to neighbor boundary groups'; $chkBoundary.FontSize = 12; $chkBoundary.Margin = '0,0,12,6'; $chkBoundary.IsChecked = $true; [void]$chkPane.Children.Add($chkBoundary)
-    $chkFull     = New-Object System.Windows.Controls.CheckBox; $chkFull.Name = 'chkFull';         $chkFull.Content     = 'Require post-reboot full scan'; $chkFull.FontSize     = 12; $chkFull.Margin     = '0,0,12,6'; $chkFull.IsChecked = $true; [void]$chkPane.Children.Add($chkFull)
+    $chkOverride = New-Object System.Windows.Controls.CheckBox; $chkOverride.Name = 'chkOverride'; $chkOverride.Content = 'Override maintenance window'; $chkOverride.FontSize = 12; $chkOverride.Margin = '0,0,12,6'; [void]$chkPane.Children.Add($chkOverride); $chkOverride.ToolTip = 'Let the installation run outside maintenance windows.'
+    $chkReboot   = New-Object System.Windows.Controls.CheckBox; $chkReboot.Name = 'chkReboot';     $chkReboot.Content   = 'Allow restart outside maintenance window'; $chkReboot.FontSize   = 12; $chkReboot.Margin   = '0,0,12,6'; [void]$chkPane.Children.Add($chkReboot); $chkReboot.ToolTip = 'Let the device restart outside maintenance windows.'
+    $chkMetered  = New-Object System.Windows.Controls.CheckBox; $chkMetered.Name = 'chkMetered';   $chkMetered.Content  = 'Allow download on metered network'; $chkMetered.FontSize  = 12; $chkMetered.Margin  = '0,0,12,6'; [void]$chkPane.Children.Add($chkMetered); $chkMetered.ToolTip = 'Let clients download the content on a metered network connection.'
+    $chkMsUpd    = New-Object System.Windows.Controls.CheckBox; $chkMsUpd.Name = 'chkMsUpd';       $chkMsUpd.Content    = 'Fall back to Microsoft Update'; $chkMsUpd.FontSize    = 12; $chkMsUpd.Margin    = '0,0,12,6'; [void]$chkPane.Children.Add($chkMsUpd); $chkMsUpd.ToolTip = 'Software update groups: let clients download updates from Microsoft Update.'
+    $chkBoundary = New-Object System.Windows.Controls.CheckBox; $chkBoundary.Name = 'chkBoundary'; $chkBoundary.Content = 'Allow fallback to neighbor boundary groups'; $chkBoundary.FontSize = 12; $chkBoundary.Margin = '0,0,12,6'; $chkBoundary.IsChecked = $true; [void]$chkPane.Children.Add($chkBoundary); $chkBoundary.ToolTip = 'Software update groups: let clients use neighbor boundary group distribution points.'
+    $chkFull     = New-Object System.Windows.Controls.CheckBox; $chkFull.Name = 'chkFull';         $chkFull.Content     = 'Require post-reboot full scan'; $chkFull.FontSize     = 12; $chkFull.Margin     = '0,0,12,6'; $chkFull.IsChecked = $true; [void]$chkPane.Children.Add($chkFull); $chkFull.ToolTip = 'Software update groups: scan again after the restart.'
     [System.Windows.Controls.Grid]::SetRow($chkPane, 6); [System.Windows.Controls.Grid]::SetColumn($chkPane, 0); [System.Windows.Controls.Grid]::SetColumnSpan($chkPane, 3)
     [void]$form.Children.Add($chkPane)
 
     # Row 7: Save button
     $btnSave = New-Object System.Windows.Controls.Button
+    $btnSave.ToolTip = 'Save the form as a deployment template file.'
     $btnSave.Name = 'btnSave'
     $btnSave.Content = 'Save Template'; $btnSave.MinWidth = 130
     $btnSave.HorizontalAlignment = 'Left'; $btnSave.Margin = '0,12,0,0'
@@ -3489,9 +3569,13 @@ function Update-RingProgramCombo {
     $cboRingProgram.Items.Clear()
     $name = ([string]$txtRingObject.Text).Trim()
     if ((Get-RingSelectedType) -ne 'Package' -or -not $name) { return }
-    $pkg = Test-PackageExists -PackageName $name
-    if (-not $pkg) { return }
-    foreach ($p in @(Get-CMPackagePrograms -Package $pkg)) { [void]$cboRingProgram.Items.Add([string]$p.ProgramName) }
+    if (-not (Connect-IfNeeded)) { return }
+    $work = Invoke-DhWork -ReadOnly -Title 'Package Programs' -Message 'Reading the programs of the package...' -ArgumentList $name -ScriptBlock {
+        param($State, $Name)
+        $State['Result'] = Get-DhPackageProgramList -PackageName $Name
+    }
+    if (Show-DhReadFailure -Work $work -Action 'Program read') { return }
+    foreach ($p in @($work.Result.Programs)) { [void]$cboRingProgram.Items.Add([string]$p.ProgramName) }
     if ($cboRingProgram.Items.Count -eq 1) { $cboRingProgram.SelectedIndex = 0 }
 }
 
@@ -3561,13 +3645,13 @@ function Invoke-RingValidate {
 
     if (-not (Connect-IfNeeded)) { return }
     Set-StatusText -Text 'Validating rings...'
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        $pre = Test-RingPreflight -Type $type -ObjectName $name -ProgramName $program -Rings $sub.Rows
-    }
-    finally {
-        $window.Cursor = $null
-    }
+    $work = Invoke-DhWork -ReadOnly -Title 'Validate Rings' -Message 'Validating rings...' `
+        -ArgumentList $type, $name, $program, ([object[]]@($sub.Rows)) -ScriptBlock {
+            param($State, $Type, $Name, $Program, $Rows)
+            $State['Result'] = Test-RingPreflight -Type $Type -ObjectName $Name -ProgramName $Program -Rings $Rows
+        }
+    if (Show-DhReadFailure -Work $work -Action 'Ring validation') { return }
+    $pre = $work.Result
 
     $collections = @{}
     foreach ($res in $pre.Rings) {
@@ -3603,100 +3687,6 @@ function Invoke-RingValidate {
     }
 }
 
-function Invoke-RingOneDeployment {
-    <#
-    .SYNOPSIS
-        Distributes to the ring's distribution point group when it has one, creates the ring's
-        deployment, and writes its audit record. Returns the deployment result.
-    #>
-    param(
-        [Parameter(Mandatory)][hashtable]$Validated,
-        [Parameter(Mandatory)]$Ring,
-        [Parameter(Mandatory)]$Collection,
-        [Parameter(Mandatory)][string]$RunId
-    )
-
-    $result = $null
-    $current = @{} + $Validated
-    $identity = Get-RingObjectIdentity -Type $Validated.Type -TargetObject $Validated.Object -ProgramName $Validated.ProgramName
-    $pre = Test-RingPreflight -Type $Validated.Type -ObjectName $Validated.Name -ProgramName $Validated.ProgramName `
-        -Rings @($Ring) -ExpectedObjectId $identity.ID -SkipContentCheck
-    if (-not $pre.Ok) {
-        $why = if ($pre.ObjectMessage) { $pre.ObjectMessage } else { $pre.Rings[0].Message }
-        $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = ("Pre-create validation failed: {0}" -f $why) }
-    }
-    else {
-        $current.Object = $pre.Object
-        $Collection = $pre.Rings[0].Collection
-
-        if ($Ring.DPGroup -and $current.Type -ne 'SUG') {
-            $auditGate = Test-DeploymentLogWritable -LogPath $script:DeploymentAuditLog
-            if (-not $auditGate.Success) {
-                $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = ("Audit log unavailable; content and deployment were not changed: {0}" -f $auditGate.Error) }
-            }
-        }
-
-        if ($Ring.DPGroup -and $current.Type -ne 'SUG' -and $null -eq $result) {
-            $dp = @(Invoke-ContentDistributionToGroups -Type $current.Type -TargetObject $current.Object -DPGroupNames @([string]$Ring.DPGroup))
-            $failed = @($dp | Where-Object { -not $_.Success })
-            if ($failed.Count -gt 0) {
-                $msg = ("Distribution to distribution point group '{0}' failed: {1}. The deployment was not created." -f $Ring.DPGroup, $failed[0].Error)
-                $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = $msg }
-            }
-            else {
-                Add-LogLine -Message ('{0}: content sent to distribution point group {1}.' -f (Get-RingLabel -Ring $Ring), $Ring.DPGroup)
-                # A deployment another session creates during the distribution
-                # call would pass the first check; the check runs again here.
-                $pre = Test-RingPreflight -Type $current.Type -ObjectName $current.Name -ProgramName $current.ProgramName `
-                    -Rings @($Ring) -ExpectedObjectId $identity.ID -SkipContentCheck
-                if (-not $pre.Ok) {
-                    $why = if ($pre.ObjectMessage) { $pre.ObjectMessage } else { $pre.Rings[0].Message }
-                    $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = ("Pre-create validation failed after content distribution: {0}" -f $why) }
-                }
-                else {
-                    $current.Object = $pre.Object
-                    $Collection = $pre.Rings[0].Collection
-                }
-            }
-        }
-
-        if ($null -eq $result) {
-            $auditGate = Test-DeploymentLogWritable -LogPath $script:DeploymentAuditLog
-            if (-not $auditGate.Success) {
-                $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = ("Audit log unavailable; deployment was not created: {0}" -f $auditGate.Error) }
-            }
-            else {
-                $result = Invoke-RingDeployment -Type $current.Type -TargetObject $current.Object -Collection $Collection `
-                    -Ring $Ring -ProgramName $current.ProgramName -TimeBasedOn $current.Plan.TimeBasedOn
-            }
-        }
-    }
-    $record = New-RingAuditRecord -Type $current.Type -TargetObject $current.Object -Collection $Collection -Ring $Ring `
-        -Result $result -PlanName $Validated.Plan.Name -RunId $RunId -ProgramName $Validated.ProgramName
-    $audit = Write-DeploymentLog -LogPath $script:DeploymentAuditLog -Record $record
-    $result.AuditLogged = [bool]$audit.Success
-    $result.AuditError = [string]$audit.Error
-
-    if ($result.Success) {
-        Add-LogLine -Message ('{0} created: {1} -> {2} (DeploymentID {3}).' -f (Get-RingLabel -Ring $Ring), $Validated.Name, $Collection.Name, $result.DeploymentID)
-        if (-not $audit.Success) {
-            Add-LogLine -Message ('{0}: deployment exists, but the audit record failed: {1}' -f (Get-RingLabel -Ring $Ring), $audit.Error)
-        }
-    }
-    else {
-        if (-not $audit.Success) { $result.Error += (" Audit record also failed: {0}" -f $audit.Error) }
-        Add-LogLine -Message ('{0} failed: {1}' -f (Get-RingLabel -Ring $Ring), $result.Error)
-    }
-    return $result
-}
-
-function Get-RingRecordedId {
-    param([Parameter(Mandatory)][hashtable]$Result)
-    if ($Result.DeploymentUniqueID) { return [string]$Result.DeploymentUniqueID }
-    Write-Log ('No unique deployment ID returned; recording {0}. Reconcile confirms it by collection.' -f $Result.DeploymentID) -Level WARN
-    return [string]$Result.DeploymentID
-}
-
 function Format-RingLine {
     param($Ring, $Collection, [string]$Type, [switch]$Held)
     $when = '{0}, available {1}' -f $Ring.Purpose, (Format-RingDate $Ring.AvailableDateTime)
@@ -3729,13 +3719,11 @@ function Invoke-RingCreate {
     $runId = New-RingRunId
     Add-LogLine -Message ('Ring run {0}: plan {1}, {2} ring(s), hold later rings: {3}.' -f $runId, $v.Plan.Name, $rows.Count, $v.Hold)
     Set-StatusText -Text 'Creating ring deployments...'
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
     try {
         if ($v.Hold) { Invoke-RingCreateHeld -Validated $v -RunId $runId }
         else         { Invoke-RingCreateAll  -Validated $v -RunId $runId }
     }
     finally {
-        $window.Cursor = $null
         Reset-RingValidation
         Update-RingPreviewGrid
     }
@@ -3745,101 +3733,84 @@ function Invoke-RingCreate {
 function Invoke-RingCreateAll {
     param([Parameter(Mandatory)][hashtable]$Validated, [Parameter(Mandatory)][string]$RunId)
     $rows = @($Validated.Rows)
-    $created = @()
-    $failure = $null
-    foreach ($r in $rows) {
-        $res = Invoke-RingOneDeployment -Validated $Validated -Ring $r -Collection $Validated.Collections[[int]$r.Index] -RunId $RunId
-        if ($res.Success) {
-            $r.Checks = ('Created: {0}' -f $res.DeploymentID)
-            $created += $r
-            if (-not $res.AuditLogged) {
-                $r.Checks += ' (audit write failed)'
-                $failure = @{ Ring = $r; Error = [string]$res.AuditError; Created = $true }
-                break
-            }
+    $work = Invoke-DhWork -Title 'Ring Deployment' -Message 'Creating ring deployments...' `
+        -ArgumentList $Validated, $RunId, $script:DeploymentAuditLog -ScriptBlock {
+            param($State, $Validated, $RunId, $AuditLogPath)
+            [void](Invoke-DhRingRunAll -State $State -Validated $Validated -RunId $RunId -AuditLogPath $AuditLogPath)
         }
-        else {
-            $r.Checks = ('Failed: {0}' -f $res.Error)
-            $failure = @{ Ring = $r; Error = $res.Error }
-            break
+    $out = $work.Result
+    if (-not $out) { $out = @{ Created = @(); Checks = @{}; Current = 0; Failure = $null; Cancelled = [bool]$work.CancelRequested } }
+    foreach ($r in $rows) { if ($out.Checks.ContainsKey([int]$r.Index)) { $r.Checks = [string]$out.Checks[[int]$r.Index] } }
+
+    $created = @($rows | Where-Object { @($out.Created) -contains [int]$_.Index })
+    $notCreated = @($rows | Where-Object { @($out.Created) -notcontains [int]$_.Index } | ForEach-Object { Get-RingLabel -Ring $_ })
+    $createdText = if ($created.Count) { ($created | ForEach-Object { Get-RingLabel -Ring $_ }) -join ', ' } else { 'none' }
+
+    if ($work.Error) {
+        $unknown = ''
+        $current = @($rows | Where-Object { [int]$_.Index -eq [int]$out.Current })
+        if ($current.Count) {
+            $label = Get-RingLabel -Ring $current[0]
+            $notCreated = @($notCreated | Where-Object { $_ -ne $label })
+            $unknown = ("`nResult not known: {0}. Check its collection in the console before you create it again." -f $label)
         }
-    }
-    if (-not $failure) {
-        Set-StatusText -Text ('Created {0} ring deployment(s).' -f $created.Count)
-        [void](Show-ThemedMessage -Owner $window -Title 'Ring Deployment' -Message ("Created {0} of {0} deployment(s). Run ID {1}. Configuration Manager enforces each ring's dates." -f $created.Count, $RunId) -Buttons OK -Icon Info)
+        Show-DhNotice -Title 'Ring Run Stopped' -Status 'Ring run stopped by an error.' -Icon Error -Message (
+            "The ring run stopped: {0}`n`nCreated: {1}`nNot created: {2}{3}`n`nThe created deployments stay in Configuration Manager." -f
+            (Get-DhWorkErrorText -Work $work), $createdText, $(if ($notCreated.Count) { $notCreated -join ', ' } else { 'none' }), $unknown)
         return
     }
-    $notCreated = @($rows | Where-Object { $created -notcontains $_ } | ForEach-Object { Get-RingLabel -Ring $_ })
-    Set-StatusText -Text ('Ring run stopped at {0}.' -f (Get-RingLabel -Ring $failure.Ring))
+    if ($out.Cancelled) {
+        $detail = @($rows | Where-Object { $out.Checks.ContainsKey([int]$_.Index) -and @($out.Created) -notcontains [int]$_.Index } |
+            ForEach-Object { "`n`n{0}: {1}" -f (Get-RingLabel -Ring $_), $_.Checks }) -join ''
+        Show-DhNotice -Title 'Ring Run Cancelled' -Status ('Ring run cancelled. {0} of {1} deployment(s) created.' -f $created.Count, $rows.Count) -Message (
+            "The ring run was cancelled.`n`nCreated: {0}`nNot created: {1}{2}`n`nThe created deployments stay in Configuration Manager." -f
+            $createdText, $(if ($notCreated.Count) { $notCreated -join ', ' } else { 'none' }), $detail)
+        return
+    }
+    $failure = $out.Failure
+    if (-not $failure) {
+        Set-StatusText -Text ('Created {0} ring deployment(s).' -f $created.Count)
+        $done = "Created {0} of {0} deployment(s). Run ID {1}. Configuration Manager enforces each ring's dates." -f $created.Count, $RunId
+        if ($work.CancelRequested) { $done += "`n`nCancel was selected after the last ring started, so every ring was created." }
+        [void](Show-ThemedMessage -Owner $window -Title 'Ring Deployment' -Message $done -Buttons OK -Icon Info)
+        return
+    }
+    $failedRing = @($rows | Where-Object { [int]$_.Index -eq [int]$failure.Index })[0]
+    Set-StatusText -Text ('Ring run stopped at {0}.' -f (Get-RingLabel -Ring $failedRing))
     if ($failure.Created) {
         $text = ("{0} was created, but its audit record could not be written: {1}`n`nLater rings were not created. Created: {2}`nNot created: {3}`n`nThe created deployment stays in Configuration Manager." -f
-            (Get-RingLabel -Ring $failure.Ring), $failure.Error,
-            (($created | ForEach-Object { Get-RingLabel -Ring $_ }) -join ', '),
-            ($notCreated -join ', '))
+            (Get-RingLabel -Ring $failedRing), $failure.Error, $createdText, ($notCreated -join ', '))
         [void](Show-ThemedMessage -Owner $window -Title 'Ring Run Stopped: Audit Failure' -Message $text -Buttons OK -Icon Warn)
     }
     else {
         $text = ("{0} failed: {1}`n`nCreated: {2}`nNot created: {3}`n`nThe created deployments stay in Configuration Manager." -f
-            (Get-RingLabel -Ring $failure.Ring), $failure.Error,
-            $(if ($created.Count) { ($created | ForEach-Object { Get-RingLabel -Ring $_ }) -join ', ' } else { 'none' }),
-            ($notCreated -join ', '))
+            (Get-RingLabel -Ring $failedRing), $failure.Error, $createdText, ($notCreated -join ', '))
         [void](Show-ThemedMessage -Owner $window -Title 'Ring Run Stopped' -Message $text -Buttons OK -Icon Error)
     }
 }
 
 function Invoke-RingCreateHeld {
     param([Parameter(Mandatory)][hashtable]$Validated, [Parameter(Mandatory)][string]$RunId)
-    $identity = Get-RingObjectIdentity -Type $Validated.Type -TargetObject $Validated.Object -ProgramName $Validated.ProgramName
-    $run = New-RingRun -PlanName $Validated.Plan.Name -Object $identity -Rings @($Validated.Rows) -RunId $RunId -TimeBasedOn $Validated.Plan.TimeBasedOn
-    $fileName = Get-RingRunFileName -PlanName $Validated.Plan.Name -ObjectKey $identity.ID -Stamp (Get-Date)
-
-    # The file exists before ring 1 is created, so a crash after the create
-    # still leaves a run that Promote can find.
-    try { $path = New-RingRunFile -Run $run -Folder $script:RingRunStatePath -FileName $fileName }
-    catch {
-        [void](Show-ThemedMessage -Owner $window -Title 'Ring Run Not Started' -Message ("The run file could not be written: {0}`n`nNothing was created." -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.')) -Buttons OK -Icon Error)
+    $work = Invoke-DhWork -Title 'Ring Deployment' -Message 'Creating ring 1...' `
+        -ArgumentList $Validated, $RunId, $script:DeploymentAuditLog, $script:RingRunStatePath -ScriptBlock {
+            param($State, $Validated, $RunId, $AuditLogPath, $RunFolder)
+            [void](Invoke-DhRingRunHeld -State $State -Validated $Validated -RunId $RunId -AuditLogPath $AuditLogPath -RunFolder $RunFolder)
+        }
+    $out = $work.Result
+    if ($out -and $out.RowCheck) { @($Validated.Rows)[0].Checks = [string]$out.RowCheck }
+    if ($work.Error -or -not $out -or -not $out.Title) {
+        if ($work.Error) {
+            $path = if ($out -and $out.RunPath) { ("`n`nRun file: {0}. Refresh Open Runs to reconcile it; do not create ring 1 by hand before that." -f $out.RunPath) } else { "`n`nNo run file was written. Nothing was created." }
+            Show-DhNotice -Title 'Ring Deployment' -Status 'Ring run stopped by an error.' -Icon Error -Message ((Get-DhWorkErrorText -Work $work) + $path)
+        }
+        else {
+            Show-DhNotice -Title 'Ring Run Cancelled' -Status 'Ring run cancelled. Nothing was created.' -Icon Info -Message 'The ring run was cancelled before it started. Nothing was created.'
+        }
         return
     }
-    Add-LogLine -Message ('Run file written: {0}' -f $path)
-
-    $lock = $null
-    try {
-        $lock = Enter-RingRunLock -Path $path
-        $ring1 = Get-RingRunRing -Run $run -RingIndex 1
-        $row1  = @($Validated.Rows)[0]
-        [void](Set-RingRunRingStatus -Run $run -RingIndex 1 -Status Creating)
-        try { Save-RingRun -Run $run -Path $path }
-        catch {
-            [void](Show-ThemedMessage -Owner $window -Title 'Ring Run Not Started' -Message ("The run could not record its create intent: {0}`n`nNothing was created." -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.')) -Buttons OK -Icon Error)
-            return
-        }
-        $res = Invoke-RingOneDeployment -Validated $Validated -Ring $ring1 -Collection $Validated.Collections[1] -RunId $RunId
-        if (-not $res.Success) {
-            [void](Set-RingRunRingStatus -Run $run -RingIndex 1 -Status Held)
-            try { Save-RingRun -Run $run -Path $path }
-            catch { Add-LogLine -Message ("Ring 1 remains Creating until live reconciliation can confirm no deployment exists: {0}" -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.')) }
-            $row1.Checks = ('Failed: {0}' -f $res.Error)
-            [void](Show-ThemedMessage -Owner $window -Title 'Ring 1 Failed' -Message ("{0}`n`nThe run stays open. If the run file could not be updated, refresh Open Runs after the create recovery wait." -f $res.Error) -Buttons OK -Icon Error)
-            return
-        }
-        $row1.Checks = ('Created: {0}' -f $res.DeploymentID)
-        [void](Set-RingRunRingStatus -Run $run -RingIndex 1 -Status Created -DeploymentID (Get-RingRecordedId -Result $res) -AssignmentID $res.DeploymentID)
-        try { Save-RingRun -Run $run -Path $path }
-        catch {
-            [void](Show-ThemedMessage -Owner $window -Title 'Run File Not Updated' -Message ("Ring 1 was created (DeploymentID {0}), but the run file could not be updated: {1}`n`nThe saved run marks ring 1 Creating. Refresh Open Runs to reconcile and adopt the deployment; do not retry it manually." -f $res.DeploymentID, (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.')) -Buttons OK -Icon Warn)
-            return
-        }
-        Set-StatusText -Text 'Ring 1 created; later rings held.'
-        $message = ("Ring 1 created (DeploymentID {0}). {1} later ring(s) are held.`n`nUse Promote in Open Runs after you check ring 1." -f $res.DeploymentID, (@($Validated.Rows).Count - 1))
-        if (-not $res.AuditLogged) { $message += ("`n`nThe deployment exists, but its audit record failed: {0}" -f $res.AuditError) }
-        [void](Show-ThemedMessage -Owner $window -Title 'Ring Deployment' -Message $message -Buttons OK -Icon $(if ($res.AuditLogged) { 'Info' } else { 'Warn' }))
-    }
-    catch {
-        [void](Show-ThemedMessage -Owner $window -Title 'Ring Deployment' -Message (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'The ring deployment failed. See the log file.') -Buttons OK -Icon Error)
-    }
-    finally {
-        Exit-RingRunLock -LockPath $lock
-    }
+    if ($out.Status) { Set-StatusText -Text $out.Status }
+    if ($out.Cancelled) { Add-LogLine -Message ($out.Message -replace "(`r?`n)+", ' ') }
+    Show-DhOutcome -Title $out.Title -Message $out.Message -Icon $out.Icon
 }
 
 function Update-RingRunsGrid {
@@ -3856,79 +3827,29 @@ function Update-RingRunsGrid {
     $live = $Live -and -not $showClosed
     $gridRows = New-Object System.Collections.ObjectModel.ObservableCollection[PSObject]
 
-    foreach ($f in @(Get-RingRunFile -Path $script:RingRunStatePath -Closed:$showClosed)) {
-        $run = $null
-        $runNote = ''
-        $summaries = @{}
-        $recoveryNotes = @{}
-        $rec = $null
-        if ($live) {
-            $lock = $null
-            try {
-                $lock = Enter-RingRunLock -Path $f.FullName
-                $run = Read-RingRun -Path $f.FullName
-                foreach ($r in @($run.Rings | Where-Object { $_.Status -eq 'Created' })) {
-                    $summaries[[int]$r.Index] = Get-RingLiveSummary -Ring $r -ObjectType $run.Object.Type
-                }
-                $creatingCandidates = @{}
-                foreach ($r in @($run.Rings | Where-Object { $_.Status -eq 'Creating' })) {
-                    $pre = Test-RingPreflight -Type $run.Object.Type -ObjectName $run.Object.Name -ProgramName $run.Object.ProgramName `
-                        -Rings @($r) -ExpectedObjectId $run.Object.ID -SkipContentCheck
-                    $ringCheck = $pre.Rings[0]
-                    $checkFailed = -not $ringCheck.Collection -or -not $ringCheck.CollectionSafe -or
-                        -not [string]::IsNullOrWhiteSpace([string]$pre.ObjectMessage) -or
-                        -not [string]::IsNullOrWhiteSpace([string]$ringCheck.DuplicateCheckError)
-                    $creatingCandidates[[int]$r.Index] = @{
-                        CheckFailed = $checkFailed
-                        Error = if ($checkFailed) {
-                            if ($pre.ObjectMessage) { [string]$pre.ObjectMessage }
-                            elseif (-not $ringCheck.Collection) { [string]$ringCheck.Message }
-                            elseif (-not $ringCheck.CollectionSafe) { [string]$ringCheck.Message }
-                            else { [string]$ringCheck.DuplicateCheckError }
-                        } else { '' }
-                        Deployments = @($ringCheck.ExistingDeployments)
-                    }
-                }
-                $rec = Update-RingRunReconcile -Run $run -Summaries $summaries -CreatingCandidates $creatingCandidates
-                $recoveryNotes = $rec.RecoveryNotes
-                foreach ($i in $rec.Recovered) { Add-LogLine -Message ('Reconcile: {0} ring {1} deployment adopted into the run.' -f $f.Name, $i) }
-                foreach ($i in $rec.Reset)     { Add-LogLine -Message ('Reconcile: {0} ring {1} had no matching deployment and returned to Held.' -f $f.Name, $i) }
-                foreach ($i in $rec.Removed)   { Add-LogLine -Message ('Reconcile: {0} ring {1} deployment is gone from the site; marked Removed.' -f $f.Name, $i) }
-                foreach ($i in $rec.Corrected) { Add-LogLine -Message ('Reconcile: {0} ring {1} deployment ID corrected.' -f $f.Name, $i) }
-                foreach ($i in $rec.Recovered) {
-                    $recoveredRing = Get-RingRunRing -Run $run -RingIndex ([int]$i)
-                    $summaries[[int]$i] = Get-RingLiveSummary -Ring $recoveredRing -ObjectType $run.Object.Type
-                }
-                if ($rec.Changed) { Save-RingRun -Run $run -Path $f.FullName }
-                if ($rec.Finished) {
-                    $dest = Close-RingRun -Run $run -Path $f.FullName
-                    Add-LogLine -Message ('Reconcile: run finished and moved to {0}.' -f $dest)
-                    continue
-                }
-            }
-            catch {
-                $runNote = (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'The run state could not be saved. See the log file.')
-                if ($rec) {
-                    foreach ($i in $rec.Recovered) {
-                        $recoveryNotes[[int]$i] = ("A matching deployment was found, but the recovered run state could not be saved: {0}" -f $runNote)
-                    }
-                    foreach ($i in $rec.Reset) {
-                        $recoveryNotes[[int]$i] = ("No matching deployment was found, but the reset to Held could not be saved: {0}" -f $runNote)
-                    }
-                }
-                try { $run = Read-RingRun -Path $f.FullName } catch { $run = $null }
-            }
-            finally {
-                Exit-RingRunLock -LockPath $lock
-            }
+    $entries = $null
+    if ($live) {
+        # The live read can write run files (reconcile), so Cancel lets the run that is in work finish.
+        $work = Invoke-DhWork -Title 'Open Runs' -Message 'Reading the open runs from the site...' -ArgumentList $script:RingRunStatePath -ScriptBlock {
+            param($State, $RunFolder)
+            [void](Get-DhRingRunState -State $State -RunFolder $RunFolder -Live)
         }
-        else {
-            try { $run = Read-RingRun -Path $f.FullName } catch { $runNote = (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'The run file could not be read. See the log file.') }
-        }
+        if ($work.Error) { Add-LogLine -Message ('The live counts could not be read: {0}' -f (Get-DhWorkErrorText -Work $work)) }
+        else { $entries = $work.Result }
+        if ($null -eq $entries) { $live = $false }
+    }
+    if ($null -eq $entries) { $entries = Get-DhRingRunState -RunFolder $script:RingRunStatePath -Closed:$showClosed }
+
+    foreach ($e in $entries) {
+        $run = $e.Run
+        $runNote = [string]$e.Note
+        $summaries = $e.Summaries
+        $recoveryNotes = $e.RecoveryNotes
+        $entryLive = [bool]$e.Live
 
         if (-not $run) {
             $gridRows.Add([PSCustomObject]@{
-                RunLabel = $f.Name; RunPath = $f.FullName; Index = ''; Name = ''; CollectionID = ''; Status = ''
+                RunLabel = $e.Name; RunPath = $e.FullName; Index = ''; Name = ''; CollectionID = ''; Status = ''
                 DeadlineText = ''; Targeted = ''; Success = ''; Errors = ''; InProgress = ''; Note = $runNote
                 ShowPromote = $false; CanPromote = $false; PromoteTip = ''
             })
@@ -3946,14 +3867,14 @@ function Update-RingRunsGrid {
             if ($s -and $s.Error) { $note = $s.Error }
             elseif ($s -and $s.Found -eq $true -and -not $counted) { $note = 'The site has not summarized this deployment yet.' }
             elseif ([int]$r.ShiftedMinutes -gt 0) { $note = ('Dates moved {0} minutes later at promote.' -f $r.ShiftedMinutes) }
-            elseif ($r.Status -eq 'Created' -and -not $live -and -not $showClosed) { $note = 'Refresh to read live counts.' }
+            elseif ($r.Status -eq 'Created' -and -not $entryLive -and -not $showClosed) { $note = 'Refresh to read live counts.' }
             if ($r.Status -eq 'Creating') {
                 $note = if ($recoveryNotes.ContainsKey($idx)) { [string]$recoveryNotes[$idx] } else { 'Create outcome unresolved. Refresh and Reconcile before retrying.' }
             }
 
             $row = [PSCustomObject]@{
                 RunLabel     = $label
-                RunPath      = $f.FullName
+                RunPath      = $e.FullName
                 Index        = $idx
                 Name         = [string]$r.Name
                 CollectionID = [string]$r.CollectionID
@@ -3982,7 +3903,7 @@ function Update-RingRunsGrid {
                         $row.CanPromote = $true
                         $row.PromoteTip = ('Create ring {0}. Ring {1} has no success threshold.' -f $idx, ($idx - 1))
                     }
-                    elseif (-not $live) {
+                    elseif (-not $entryLive) {
                         $row.PromoteTip = 'Select Refresh and Reconcile to read ring counts first.'
                     }
                     else {
@@ -4010,98 +3931,53 @@ function Invoke-RingPromote {
         return
     }
 
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
     try {
-        # Re-read under the lock: another operator may have promoted or
-        # reconciled this run after the grid was drawn.
-        $run = Read-RingRun -Path $RunPath
-        $check = Test-RingRunPromotable -Run $run -RingIndex $RingIndex
-        if (-not $check.Ok) {
-            [void](Show-ThemedMessage -Owner $window -Title 'Promote Refused' -Message $check.Reason -Buttons OK -Icon Warn)
+        $check = Invoke-DhWork -ReadOnly -Title 'Promote' -Message ('Checking ring {0}...' -f $RingIndex) -ArgumentList $RunPath, $RingIndex -ScriptBlock {
+            param($State, $RunPath, $RingIndex)
+            $State['Result'] = Get-DhRingPromotePlan -State $State -RunPath $RunPath -RingIndex $RingIndex
+        }
+        if (Show-DhReadFailure -Work $check -Action 'Promote check') { return }
+        $plan = $check.Result
+        if ($plan.Refused) {
+            $reason = if ($plan.Refused.Errors) { Format-RingMessageList $plan.Refused.Errors } else { [string]$plan.Refused.Message }
+            [void](Show-ThemedMessage -Owner $window -Title 'Promote Refused' -Message $reason -Buttons OK -Icon $plan.Refused.Icon)
             return
         }
-        $ring = Get-RingRunRing -Run $run -RingIndex $RingIndex
-
-        if ($RingIndex -gt 1) {
-            $prev = Get-RingRunRing -Run $run -RingIndex ($RingIndex - 1)
-            $prevSummary = Get-RingLiveSummary -Ring $prev -ObjectType $run.Object.Type
-            $t = Test-RingThreshold -Summary $prevSummary -ThresholdPercent $prev.SuccessThresholdPercent
-            if (-not $t.Met) {
-                [void](Show-ThemedMessage -Owner $window -Title 'Promote Refused' -Message ('{0}: {1}' -f (Get-RingLabel -Ring $prev), $t.Reason) -Buttons OK -Icon Warn)
-                return
-            }
-        }
-
-        $pre = Test-RingPreflight -Type $run.Object.Type -ObjectName $run.Object.Name -ProgramName $run.Object.ProgramName `
-            -Rings @($ring) -ExpectedObjectId $run.Object.ID
-        if (-not $pre.Ok) {
-            $why = if ($pre.ObjectMessage) { $pre.ObjectMessage } else { $pre.Rings[0].Message }
-            [void](Show-ThemedMessage -Owner $window -Title 'Promote Refused' -Message ('{0}: {1}' -f (Get-RingLabel -Ring $ring), $why) -Buttons OK -Icon Error)
-            return
-        }
-        $collection = $pre.Rings[0].Collection
-
-        $now = Get-RingNow -TimeBasedOn ([string]$run.TimeBasedOn)
-        $shift = Get-RingPromoteShift -Ring $ring -Now $now
-        if ($shift -gt 0) { [void](Move-RingRunSchedule -Run $run -FromIndex $RingIndex -Minutes $shift) }
-        $exp = Test-RingExpansion -Rings @($ring) -Now $now
-        if (@($exp.Errors).Count -gt 0) {
-            [void](Show-ThemedMessage -Owner $window -Title 'Promote Refused' -Message (Format-RingMessageList $exp.Errors) -Buttons OK -Icon Error)
-            return
-        }
-
+        $run = $plan.Run
         $msg = ("Promote ring {0} of plan {1} for {2} '{3}':`n`n{4}" -f $RingIndex, $run.PlanName, $run.Object.Type, $run.Object.Name,
-            (Format-RingLine -Ring $ring -Collection $collection -Type $run.Object.Type))
+            (Format-RingLine -Ring $plan.Ring -Collection $plan.Collection -Type $run.Object.Type))
         if ($run.TimeBasedOn -eq 'Utc') { $msg += "`n`nAll times are UTC." }
-        if ($shift -gt 0) {
-            $msg += ("`n`nThe planned deadline has passed. This ring and every later held ring move {0} minutes later." -f $shift)
+        if ($plan.Shift -gt 0) {
+            $msg += ("`n`nThe planned deadline has passed. This ring and every later held ring move {0} minutes later." -f $plan.Shift)
         }
-        if (@($exp.Warnings).Count -gt 0) { $msg += ("`n`nWarnings:`n" + (Format-RingMessageList $exp.Warnings)) }
+        if (@($plan.Warnings).Count -gt 0) { $msg += ("`n`nWarnings:`n" + (Format-RingMessageList $plan.Warnings)) }
         $msg += "`n`nContinue?"
         $confirm = Show-ThemedMessage -Owner $window -Title 'Confirm Promote' -Message $msg -Buttons OKCancel -Icon Question
         if ($confirm -ne 'OK') { Add-LogLine -Message 'Promote cancelled by user.'; return }
 
-        $validated = @{
-            Type        = [string]$run.Object.Type
-            Name        = [string]$run.Object.Name
-            ProgramName = [string]$run.Object.ProgramName
-            Object      = $pre.Object
-            Plan        = [PSCustomObject]@{ Name = [string]$run.PlanName; TimeBasedOn = [string]$run.TimeBasedOn }
+        $work = Invoke-DhWork -Title 'Promote' -Message ('Creating ring {0}...' -f $RingIndex) `
+            -ArgumentList $plan, $RunPath, $RingIndex, $script:DeploymentAuditLog -ScriptBlock {
+                param($State, $Plan, $RunPath, $RingIndex, $AuditLogPath)
+                [void](Invoke-DhRingPromoteCreate -State $State -Plan $Plan -RunPath $RunPath -RingIndex $RingIndex -AuditLogPath $AuditLogPath)
+            }
+        $out = $work.Result
+        if ($work.Error) {
+            Show-DhNotice -Title 'Promote' -Status 'Promote stopped by an error.' -Icon Error -Message (
+                "The promote stopped: {0}`n`nRefresh Open Runs to see whether ring {1} was created; do not create it by hand before that." -f (Get-DhWorkErrorText -Work $work), $RingIndex)
         }
-        [void](Set-RingRunRingStatus -Run $run -RingIndex $RingIndex -Status Creating)
-        try { Save-RingRun -Run $run -Path $RunPath }
-        catch {
-            [void](Show-ThemedMessage -Owner $window -Title 'Promote Not Started' -Message ("The run could not record its create intent: {0}`n`nNothing was created." -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.')) -Buttons OK -Icon Error)
-            return
+        elseif (-not $out) {
+            Show-DhNotice -Title 'Promote Cancelled' -Status 'Promote cancelled. Nothing was created.' -Icon Info -Message 'The promote was cancelled before it started. Nothing was created.'
         }
-        $res = Invoke-RingOneDeployment -Validated $validated -Ring $ring -Collection $collection -RunId ([string]$run.RunId)
-        if (-not $res.Success) {
-            [void](Set-RingRunRingStatus -Run $run -RingIndex $RingIndex -Status Held)
-            try { Save-RingRun -Run $run -Path $RunPath }
-            catch { Add-LogLine -Message ("Ring {0} remains Creating until live reconciliation can confirm no deployment exists: {1}" -f $RingIndex, (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.')) }
-            [void](Show-ThemedMessage -Owner $window -Title 'Promote Failed' -Message ("{0}`n`nIf the run file could not be updated, refresh Open Runs after the create recovery wait." -f $res.Error) -Buttons OK -Icon Error)
-            return
-        }
-        [void](Set-RingRunRingStatus -Run $run -RingIndex $RingIndex -Status Created -DeploymentID (Get-RingRecordedId -Result $res) -AssignmentID $res.DeploymentID)
-        try { Save-RingRun -Run $run -Path $RunPath }
-        catch {
-            [void](Show-ThemedMessage -Owner $window -Title 'Run File Not Updated' -Message ("Ring {0} was created (DeploymentID {1}), but the run file could not be updated: {2}`n`nThe saved run marks this ring Creating. Refresh Open Runs to reconcile and adopt the deployment; do not retry it manually." -f $RingIndex, $res.DeploymentID, (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.')) -Buttons OK -Icon Warn)
-            return
-        }
-        Set-StatusText -Text ('Ring {0} created.' -f $RingIndex)
-        Add-LogLine -Message ('Promote: ring {0} of {1} created.' -f $RingIndex, (Split-Path -Path $RunPath -Leaf))
-        if (-not $res.AuditLogged) {
-            $auditMessage = ("Ring {0} exists, but its audit record failed: {1}" -f $RingIndex, $res.AuditError)
-            Add-LogLine -Message $auditMessage
-            Set-StatusText -Text 'Ring created; audit write failed.'
-            [void](Show-ThemedMessage -Owner $window -Title 'Audit Log Write Failed' -Message $auditMessage -Buttons OK -Icon Warn)
+        else {
+            if ($out.Status) { Set-StatusText -Text $out.Status }
+            if ($out.Cancelled) { Add-LogLine -Message ($out.Message -replace "(`r?`n)+", ' ') }
+            if ($out.Title) { Show-DhOutcome -Title $out.Title -Message $out.Message -Icon $out.Icon }
         }
     }
     catch {
         [void](Show-ThemedMessage -Owner $window -Title 'Promote' -Message (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'The promote failed. See the log file.') -Buttons OK -Icon Error)
     }
     finally {
-        $window.Cursor = $null
         Exit-RingRunLock -LockPath $lock
     }
     Update-RingRunsGrid -Live
@@ -4291,9 +4167,7 @@ $btnRingCreate.Add_Click({ Invoke-RingCreate })
 $btnRingRefreshRuns.Add_Click({
     if ([bool]$chkRingShowClosed.IsChecked) { Update-RingRunsGrid; return }
     if (-not (Connect-IfNeeded)) { Update-RingRunsGrid; return }
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try { Update-RingRunsGrid -Live }
-    finally { $window.Cursor = $null }
+    Update-RingRunsGrid -Live
     Set-StatusText -Text 'Ring runs refreshed.'
 })
 
@@ -4556,7 +4430,7 @@ function Show-RolloutAppDialog {
         </DataGrid>
         <TextBlock x:Name="txtStatus" Grid.Row="2" FontSize="11" Margin="0,8,0,0" Foreground="{DynamicResource MahApps.Brushes.Gray1}" Text=""/>
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="btnOK" Content="Add" IsDefault="True" Style="{StaticResource DialogAccentButton}"/>
+            <Button x:Name="btnOK" Content="Add" IsDefault="True" Style="{StaticResource DialogAccentButton}" ToolTip="Add the selected applications to the rollout rows."/>
             <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True" Style="{StaticResource DialogButton}"/>
         </StackPanel>
     </Grid>
@@ -4643,7 +4517,7 @@ function Show-RolloutImportDialog {
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button x:Name="btnFile" Content="Load File..." Style="{StaticResource DialogButton}" ToolTip="Read a CSV or text file into the box."/>
             <Button x:Name="btnCheck" Content="Check Results" Style="{StaticResource DialogButton}" ToolTip="Fill the box with the updates that Check ConfigMgr found in App Packager."/>
-            <Button x:Name="btnOK" Content="Import" IsDefault="True" Style="{StaticResource DialogAccentButton}"/>
+            <Button x:Name="btnOK" Content="Import" IsDefault="True" Style="{StaticResource DialogAccentButton}" ToolTip="Add the rows of the list in the box to the rollout rows."/>
             <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True" Style="{StaticResource DialogButton}"/>
         </StackPanel>
     </Grid>
@@ -4726,21 +4600,19 @@ function Invoke-RolloutPreview {
     $script:RolloutPlanRows.Clear()
     foreach ($it in $plan.Items) { $script:RolloutPlanRows.Add($it) }
     Update-RolloutGrids
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    $cache = @{}
-    $okAll = $true
-    $testOk = $true
-    try {
-        $n = 0
-        foreach ($it in $plan.Items) {
-            $n++
-            Set-StatusText -Text ('Checking item {0} of {1}...' -f $n, @($plan.Items).Count)
-            $window.Dispatcher.Invoke([Action]{ }, [System.Windows.Threading.DispatcherPriority]::Background)
-            $r = Test-RolloutPlanOnSite -Items @($it) -Settings $ui.Settings -Cache $cache
-            if (-not $r.Ok) { $okAll = $false; if ($it.Stage -eq 'Test') { $testOk = $false } }
+    Set-StatusText -Text 'Checking the plan...'
+    $work = Invoke-DhWork -ReadOnly -Title 'Preview Plan' -Message 'Checking the plan...' `
+        -ArgumentList ([object[]]@($plan.Items)), $ui.Settings -ScriptBlock {
+            param($State, $Items, $Settings)
+            [void](Invoke-DhRolloutCheck -State $State -Items $Items -Settings $Settings)
         }
+    if (Show-DhReadFailure -Work $work -Action 'Plan preview') {
+        $script:RolloutPlanRows.Clear()
+        Update-RolloutButtons
+        return
     }
-    finally { $window.Cursor = $null }
+    $okAll = [bool]$work.Result.Ok
+    $testOk = [bool]$work.Result.TestOk
     Update-RolloutGrids
     $script:RolloutPlan = @{ Items = @($plan.Items); Settings = $ui.Settings; Ok = $okAll; TestOk = $testOk }
     foreach ($it in $plan.Items | Where-Object { $_.Status -eq 'Blocked' }) { Add-LogLine -Message ('Blocked: {0} ({1}): {2}' -f $it.Application, $it.CollectionName, $it.Message) }
@@ -4750,29 +4622,12 @@ function Invoke-RolloutPreview {
     else { Set-StatusText -Text 'Blocked items found. Fix them, then preview again.' }
 }
 
-function Update-RolloutItemResult {
-    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][hashtable]$Result, [switch]$DryRun)
-    if ($Result.CollectionId) { $Item.CollectionId = [string]$Result.CollectionId }
-    if ($DryRun) { $Item.Message = [string]$Result.Error; return }
-    if ($Result.Success) {
-        $Item.Status = 'Done'
-        $Item.DeploymentId = [string]$Result.DeploymentId
-        $Item.Exists = $true
-        $Item.Message = $(if ($Result.Created) { ('Collection {0} created; deployment {1}.' -f $Item.CollectionId, $Item.DeploymentId) } else { ('Deployment {0} created.' -f $Item.DeploymentId) })
-        if ($Result.Error) { $Item.Message += ' ' + $Result.Error }
-    }
-    else {
-        $Item.Status = 'Failed'
-        $Item.Message = [string]$Result.Error
-        if ($Result.Created) { $Item.Exists = $true }
-    }
-}
-
 function Invoke-RolloutStepRun {
     <#
     .SYNOPSIS
-        Runs the given items of a stage in order. A failed item stops the stage; the items after it stay Planned.
-        Returns the number of items that are Done.
+        Runs the given items of a stage in order in the background. A failed item stops the stage; Cancel stops before
+        the next item. The items after the stop stay Planned. Returns Done (the number of items that are Done),
+        Cancelled and Failed.
     #>
     param(
         [Parameter(Mandatory)][array]$Items,
@@ -4782,22 +4637,32 @@ function Invoke-RolloutStepRun {
         [Parameter(Mandatory)][bool]$DryRun,
         $Run
     )
-    $done = 0
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        foreach ($it in $Items) {
-            Set-StatusText -Text ('Running item {0}: {1}' -f $it.Index, $it.CollectionName)
-            $window.Dispatcher.Invoke([Action]{ }, [System.Windows.Threading.DispatcherPriority]::Background)
-            $res = Invoke-RolloutItem -Item $it -Settings $Settings -Schedule $Schedule -RunId $RunId -AuditLogPath $script:DeploymentAuditLog -DryRun:$DryRun
-            Update-RolloutItemResult -Item $it -Result $res -DryRun:$DryRun
-            if (-not $DryRun -and $Run) { try { [void](Save-RolloutRun -Folder (Get-RolloutRunFolder) -Run $Run) } catch { Add-LogLine -Message 'The run file could not be written.' } }
-            Update-RolloutGrids
-            if ($res.Success) { $done++; Add-LogLine -Message ('Item {0} {1}: {2}' -f $it.Index, $(if ($DryRun) { 'dry run' } else { 'done' }), $(if ($it.Message) { $it.Message } else { $it.CollectionName })) }
-            else { Add-LogLine -Message ('Item {0} failed: {1}' -f $it.Index, $res.Error); break }
+    $work = Invoke-DhWork -Title 'Update Rollout' -Message 'Running the items...' `
+        -ArgumentList ([object[]]@($Items)), $Settings, $Schedule, $RunId, $script:DeploymentAuditLog, (Get-RolloutRunFolder), $DryRun, $Run -ScriptBlock {
+            param($State, $Items, $Settings, $Schedule, $RunId, $AuditLogPath, $RunFolder, $DryRun, $Run)
+            [void](Invoke-DhRolloutStage -State $State -Items $Items -Settings $Settings -Schedule $Schedule -RunId $RunId `
+                -AuditLogPath $AuditLogPath -RunFolder $RunFolder -DryRun $DryRun -Run $Run)
         }
+    $out = $work.Result
+    $done = if ($out) { [int]$out.Done } else { 0 }
+    $cancelled = (-not $work.Error) -and ((-not $out) -or [bool]$out.Cancelled)
+    if ($work.Error) {
+        $current = @($Items | Where-Object { $out -and [int]$_.Index -eq [int]$out.Current })
+        $unknown = ''
+        if ($current.Count) {
+            $current[0].Status = 'Failed'
+            $current[0].Message = 'The run stopped by an error during this item. Check the console before you run it again.'
+            $unknown = (" The result of item {0} ({1}) is not known; check its collection in the console." -f $current[0].Index, $current[0].CollectionName)
+        }
+        Add-LogLine -Message ('The stage stopped: {0}.{1} {2} of {3} item(s) are done.' -f (Get-DhWorkErrorText -Work $work), $unknown, $done, $Items.Count)
     }
-    finally { $window.Cursor = $null }
-    return $done
+    elseif ($cancelled) {
+        $notRun = @(if ($out) { $out.NotRun } else { $Items | ForEach-Object { [int]$_.Index } })
+        Add-LogLine -Message ('Cancelled: {0} of {1} item(s) done. Not run: item(s) {2}. {3}' -f $done, $Items.Count, ($notRun -join ', '),
+            $(if ($DryRun) { 'Dry run: nothing was created.' } else { 'The objects that were created stay in Configuration Manager.' }))
+    }
+    Update-RolloutGrids
+    return @{ Done = $done; Cancelled = $cancelled; Failed = [bool]$work.Error }
 }
 
 function Invoke-RolloutStep1 {
@@ -4822,8 +4687,9 @@ function Invoke-RolloutStep1 {
     $runId = New-RolloutRunId
     $run = [PSCustomObject]@{ RunId = $runId; Created = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss'); State = 'Planned'; Settings = $settings; Items = @($plan.Items) }
     Add-LogLine -Message ('Rollout run {0}: step 1, {1} item(s){2}.' -f $runId, $testItems.Count, $(if ($dry) { ', dry run' } else { '' }))
-    $done = Invoke-RolloutStepRun -Items $testItems -Settings $settings -Schedule $testSched -RunId $runId -DryRun $dry -Run $run
-    if ($dry) { Set-StatusText -Text 'Dry run finished. Nothing was created.'; return }
+    $stage = Invoke-RolloutStepRun -Items $testItems -Settings $settings -Schedule $testSched -RunId $runId -DryRun $dry -Run $run
+    $done = $stage.Done
+    if ($dry) { Set-StatusText -Text $(if ($stage.Cancelled) { 'Dry run cancelled. Nothing was created.' } else { 'Dry run finished. Nothing was created.' }); return }
     if ($done -eq $testItems.Count) { $run.State = 'TestDone' }
     try { [void](Save-RolloutRun -Folder (Get-RolloutRunFolder) -Run $run) } catch { Add-LogLine -Message 'The run file could not be written.' }
     $script:RolloutRun = $run
@@ -4833,6 +4699,10 @@ function Invoke-RolloutStep1 {
     if ($done -eq $testItems.Count) {
         Set-StatusText -Text ('Step 1 done: {0} test deployment(s). Check the results, then run Step 2.' -f $done)
         [void](Show-ThemedMessage -Owner $window -Title 'Step 1 Done' -Message ("Created {0} of {0} test deployment(s). Run ID {1}.`n`nWhen the test is good, select Step 2: Create Production. The run is saved, so Step 2 can run later." -f $done, $runId) -Buttons OK -Icon Info)
+    }
+    elseif ($stage.Cancelled) {
+        Set-StatusText -Text ('Step 1 cancelled after {0} of {1} item(s).' -f $done, $testItems.Count)
+        [void](Show-ThemedMessage -Owner $window -Title 'Step 1 Cancelled' -Message ("Step 1 was cancelled after {0} of {1} item(s). The other test items were not run. See the Details column and the log.`n`nThe created objects stay in Configuration Manager. Step 2 stays blocked until every test item is done." -f $done, $testItems.Count) -Buttons OK -Icon Warn)
     }
     else {
         Set-StatusText -Text ('Step 1 stopped after {0} of {1} item(s).' -f $done, $testItems.Count)
@@ -4851,20 +4721,18 @@ function Invoke-RolloutStep2 {
     $why = Test-RolloutSchedule -Schedule $sched
     if ($why) { [void](Show-ThemedMessage -Owner $window -Title 'Update Rollout' -Message $why -Buttons OK -Icon Error); return }
     if (-not (Connect-IfNeeded)) { return }
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    $cache = @{}
-    $okAll = $true
-    try {
-        $n = 0
-        foreach ($it in $pending) {
-            $n++
-            Set-StatusText -Text ('Checking item {0} of {1}...' -f $n, $pending.Count)
-            $window.Dispatcher.Invoke([Action]{ }, [System.Windows.Threading.DispatcherPriority]::Background)
-            $r = Test-RolloutPlanOnSite -Items @($it) -Settings $settings -Cache $cache
-            if (-not $r.Ok) { $okAll = $false }
-        }
+    # The checks run on copies: a check that is cancelled must leave the items of the run as they are.
+    $copies = [object[]]@($pending | ForEach-Object { $_.PSObject.Copy() })
+    $check = Invoke-DhWork -ReadOnly -Title 'Step 2' -Message 'Checking the production items...' -ArgumentList $copies, $settings -ScriptBlock {
+        param($State, $Items, $Settings)
+        $summary = Invoke-DhRolloutCheck -State $State -Items $Items -Settings $Settings
+        $State['Result'] = @{ Ok = $summary.Ok; Items = $Items }
     }
-    finally { $window.Cursor = $null }
+    if (Show-DhReadFailure -Work $check -Action 'Step 2 check') { return }
+    $okAll = [bool]$check.Result.Ok
+    for ($i = 0; $i -lt $pending.Count; $i++) {
+        foreach ($property in 'Status', 'Message', 'Exists', 'CollectionId', 'CollectionName', 'MemberCount') { $pending[$i].$property = $check.Result.Items[$i].$property }
+    }
     Update-RolloutGrids
     if (-not $okAll) {
         $bad = @($pending | Where-Object { $_.Status -eq 'Blocked' } | ForEach-Object { '{0}: {1}' -f $_.CollectionName, $_.Message })
@@ -4881,8 +4749,9 @@ function Invoke-RolloutStep2 {
         if ($confirm -ne 'OK') { Add-LogLine -Message 'Step 2 cancelled by user.'; return }
     }
     Add-LogLine -Message ('Rollout run {0}: step 2, {1} item(s){2}.' -f $run.RunId, $pending.Count, $(if ($dry) { ', dry run' } else { '' }))
-    $done = Invoke-RolloutStepRun -Items $pending -Settings $settings -Schedule $sched -RunId ([string]$run.RunId) -DryRun $dry -Run $run
-    if ($dry) { Set-StatusText -Text 'Dry run finished. Nothing was created.'; return }
+    $stage = Invoke-RolloutStepRun -Items $pending -Settings $settings -Schedule $sched -RunId ([string]$run.RunId) -DryRun $dry -Run $run
+    $done = $stage.Done
+    if ($dry) { Set-StatusText -Text $(if ($stage.Cancelled) { 'Dry run cancelled. Nothing was created.' } else { 'Dry run finished. Nothing was created.' }); return }
     if (@(Get-RolloutProdItem -Run $run).Count -eq 0 -and @($run.Items | Where-Object { $_.Stage -eq 'Prod' -and $_.Status -ne 'Done' }).Count -eq 0) { $run.State = 'Closed' }
     try { [void](Save-RolloutRun -Folder (Get-RolloutRunFolder) -Run $run) } catch { Add-LogLine -Message 'The run file could not be written.' }
     Update-RolloutRunCombo
@@ -4890,6 +4759,10 @@ function Invoke-RolloutStep2 {
     if ($done -eq $pending.Count) {
         Set-StatusText -Text ('Step 2 done: {0} production deployment(s).' -f $done)
         [void](Show-ThemedMessage -Owner $window -Title 'Step 2 Done' -Message ("Created {0} of {0} production deployment(s). Run ID {1}." -f $done, $run.RunId) -Buttons OK -Icon Info)
+    }
+    elseif ($stage.Cancelled) {
+        Set-StatusText -Text ('Step 2 cancelled after {0} of {1} item(s).' -f $done, $pending.Count)
+        [void](Show-ThemedMessage -Owner $window -Title 'Step 2 Cancelled' -Message ("Step 2 was cancelled after {0} of {1} item(s). The other items were not run and stay planned. See the Details column and the log.`n`nThe created objects stay in Configuration Manager. Open the run again to continue." -f $done, $pending.Count) -Buttons OK -Icon Warn)
     }
     else {
         Set-StatusText -Text ('Step 2 stopped after {0} of {1} item(s).' -f $done, $pending.Count)
@@ -4965,18 +4838,18 @@ $btnRoLookup.Add_Click({
     if ($targets.Count -eq 0) { $targets = @(Get-RolloutInputRow) }
     if ($targets.Count -eq 0) { Add-LogLine -Message 'Add applications first.'; return }
     if (-not (Connect-IfNeeded)) { return }
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        foreach ($r in $targets) {
-            Set-StatusText -Text ('Looking up {0}...' -f $r.Application)
-            $window.Dispatcher.Invoke([Action]{ }, [System.Windows.Threading.DispatcherPriority]::Background)
-            $code = Get-RolloutApplicationProductCode -ApplicationName $r.Application
-            $sug = Get-RolloutSoftwareNameSuggestion -ApplicationName $r.Application -ProductCode $code
-            $r.SoftwareName = [string]$sug.Name
-            Add-LogLine -Message ("Software name of '{0}': {1} (from {2})." -f $r.Application, $sug.Name, $sug.Source.ToLowerInvariant())
-        }
+    $names = [string[]]@($targets | ForEach-Object { [string]$_.Application } | Select-Object -Unique)
+    $work = Invoke-DhWork -ReadOnly -Title 'Software Names' -Message 'Reading the software names...' -ArgumentList (, $names) -ScriptBlock {
+        param($State, $Names)
+        [void](Get-DhRolloutSoftwareName -State $State -Application $Names)
     }
-    finally { $window.Cursor = $null }
+    if (Show-DhReadFailure -Work $work -Action 'Software name lookup') { return }
+    foreach ($r in $targets) {
+        $sug = $work.Result[[string]$r.Application]
+        if (-not $sug) { continue }
+        $r.SoftwareName = [string]$sug.Name
+        Add-LogLine -Message ("Software name of '{0}': {1} (from {2})." -f $r.Application, $sug.Name, $sug.Source.ToLowerInvariant())
+    }
     Update-RolloutGrids
     Reset-RolloutPlan
     Set-StatusText -Text 'Software names read. Check them before you preview the plan.'
@@ -5052,8 +4925,7 @@ $btnBrowseTarget.Add_Click({
             if ($picked) {
                 $txtTargetName.Text = $picked
                 Add-LogLine -Message ('Selected package: {0}' -f $picked)
-                $pkg = Test-PackageExists -PackageName $picked
-                if ($pkg) { Update-PackageProgramDropdown -Package $pkg }
+                Update-PackageProgramList -PackageName $picked
             }
         }
         'TaskSequences' {
@@ -5098,73 +4970,9 @@ $txtTargetName.Add_TextChanged({
 $txtCollection.Add_TextChanged({ if ($script:AllChecksPassed) { Reset-ValidationUi } })
 $cboProgram.Add_SelectionChanged({ if ($script:AllChecksPassed) { Reset-ValidationUi } })
 
-$btnDPPicker.Add_Click({
-    if (-not (Connect-IfNeeded)) { return }
-    $target = Get-CurrentDistributionTarget
-    if (-not $target) {
-        Add-LogLine -Message ('Enter a valid {0} name before picking distribution point groups.' -f $script:CurrentType)
-        return
-    }
-    $groups = Get-DPGroupsLoaded
-    if (-not $groups -or @($groups).Count -eq 0) {
-        Add-LogLine -Message 'No distribution point groups found in this site.'
-        return
-    }
-    # WMI content-tracking identifier differs by type. See module docstring.
-    # Apps: SMS_DPGroupContentInfo keys off the ModelName (no /version suffix),
-    # but Get-CMApplication's CI_UniqueID includes a trailing "/N" revision.
-    # Strip the version so the lookup matches all revisions of the same app.
-    $contentId = if ($script:CurrentType -eq 'Apps' -and $target.PSObject.Properties['CI_UniqueID'] -and $target.CI_UniqueID) {
-        ([string]$target.CI_UniqueID) -replace '/\d+$', ''
-    } else {
-        [string]$target.PackageID
-    }
-    $alreadyTargeted = @(Get-ContentTargetedDPGroups -ObjectID $contentId)
-    $picked = Show-DPGroupPickerDialog -Owner $window -AllGroupNames $groups `
-        -PreSelected $global:SelectedDPGroups `
-        -AlreadyTargeted $alreadyTargeted
-    if ($null -ne $picked) {
-        $global:SelectedDPGroups = @($picked)
-        Update-DPPickerButtonLabel
-        if (@($picked).Count -gt 0) {
-            Add-LogLine -Message ('Distribution point groups selected: {0}' -f ($picked -join ', '))
-        }
-    }
-})
+$btnDPPicker.Add_Click({ Invoke-DhDpPicker })
 
-$btnDistributeContent.Add_Click({
-    if (@($global:SelectedDPGroups).Count -eq 0) {
-        Add-LogLine -Message 'Select one or more distribution point groups first.'
-        return
-    }
-    if (-not (Connect-IfNeeded)) { return }
-    $target = Get-CurrentDistributionTarget
-    if (-not $target) {
-        Add-LogLine -Message ('Enter a valid {0} name before distributing.' -f $script:CurrentType)
-        return
-    }
-    $type = Get-CurrentDistributionType
-    if (-not $type) { return }
-
-    Set-StatusText -Text 'Distributing content...'
-    $window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        $results = Invoke-ContentDistributionToGroups -Type $type -TargetObject $target -DPGroupNames $global:SelectedDPGroups
-        $ok = @($results | Where-Object { $_.Success }).Count
-        $fail = @($results | Where-Object { -not $_.Success }).Count
-        Add-LogLine -Message ('Distribution submitted: {0} succeeded, {1} failed.' -f $ok, $fail)
-        if ($fail -eq 0) {
-            Set-StatusText -Text ('Distribution submitted for {0} distribution point group(s).' -f $ok)
-        } else {
-            Set-StatusText -Text ('Distribution completed with {0} failure(s). See log.' -f $fail)
-        }
-        # Invalidate previous validation so the user re-checks with fresh distribution status
-        if ($script:AllChecksPassed) { Reset-ValidationUi }
-    }
-    finally {
-        $window.Cursor = $null
-    }
-})
+$btnDistributeContent.Add_Click({ Invoke-DhDistribute })
 
 $btnValidate.Add_Click({
     switch ($script:CurrentType) {
@@ -5189,8 +4997,10 @@ $btnDeploy.Add_Click({
 # =============================================================================
 $logContextMenu = New-Object System.Windows.Controls.ContextMenu
 $miClearLog = New-Object System.Windows.Controls.MenuItem
+$miClearLog.ToolTip = 'Remove all lines from the log pane without changing the log file.'
 $miClearLog.Header = 'Clear Log'
 $miCopyLog  = New-Object System.Windows.Controls.MenuItem
+$miCopyLog.ToolTip = 'Copy all lines of the log pane to the clipboard.'
 $miCopyLog.Header  = 'Copy Log to Clipboard'
 [void]$logContextMenu.Items.Add($miClearLog)
 [void]$logContextMenu.Items.Add($miCopyLog)
@@ -5391,13 +5201,17 @@ $window.Add_Loaded({
 })
 
 $window.Add_Closing({
+    param($s, $e)
+    $null = $s
+    # A site action in progress is not cut off: the window stays until the action has reported.
+    if (Test-SuiteUiWorkActive) { $e.Cancel = $true; return }
     Save-WindowState -Window $window -Path (Get-WindowStatePath) -ExtraState @{
         DarkTheme   = ($toggleTheme.IsOn -eq $true)
         CurrentType = $script:CurrentType
     }
     Stop-BgWork
     Close-SuiteBgRunspace -Runspace $script:BgRunspace
-    Close-SuiteBgRunspace -Runspace $script:ValidationRunspace
+    Close-SuiteBgRunspace -Runspace $script:WorkRunspace
     $script:BgRunspace = $null
     try { Disconnect-CMSite } catch { <# Disconnecting from the CM site when the window closes is cleanup. #> $null = $_ }
 })

@@ -95,3 +95,56 @@ Describe 'Tooltips of the audited controls' {
         $missing | Should -BeNullOrEmpty -Because 'add every named control that has a literal tooltip to the audited list'
     }
 }
+
+Describe 'Tooltips of the controls that the script builds in code' {
+    BeforeAll {
+        $text = Get-Content -LiteralPath (Join-Path $script:TtRepoRoot 'start-deploymenthelper.ps1') -Raw
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null)
+        $assignments = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
+        $interactive = '^New-Object\s+System\.Windows\.Controls\.(Button|TextBox|PasswordBox|CheckBox|RadioButton|ComboBox|ListBox|MenuItem|DatePicker|Slider|ToggleButton)$'
+        # A control with one of these labels needs no tooltip.
+        $exempt = 'Close', 'Cancel', 'OK', 'Continue'
+        $script:TtCodeControls = @(foreach ($a in $assignments) {
+                if ($a.Right.Extent.Text.Trim() -notmatch $interactive -or $a.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
+                $var = $a.Left.Extent.Text
+                $scope = $a.Parent
+                while ($scope.Parent -and $scope -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $scope = $scope.Parent }
+                $inScope = @($scope.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
+                $tips = @($inScope | Where-Object { $_.Left.Extent.Text -eq "$var.ToolTip" } | ForEach-Object { $_.Right.Extent.Text.Trim() })
+                $labels = @($inScope | Where-Object { $_.Left.Extent.Text -in "$var.Content", "$var.Header" } | ForEach-Object { $_.Right.Extent.Text.Trim().Trim("'") })
+                [pscustomobject]@{ Name = $var; Line = $a.Extent.StartLineNumber; Tips = $tips; Exempt = [bool](@($labels | Where-Object { $_ -in $exempt }).Count) }
+            })
+    }
+
+    It 'finds the controls that the script builds' {
+        $script:TtCodeControls.Count | Should -BeGreaterThan 25
+    }
+
+    It 'gives every one of them a tooltip' {
+        @($script:TtCodeControls | Where-Object { -not $_.Exempt -and $_.Tips.Count -eq 0 } | ForEach-Object { '{0} (line {1})' -f $_.Name, $_.Line }) | Should -BeNullOrEmpty
+    }
+
+    It 'writes each literal tooltip as one ASCII sentence of at most 100 characters that ends in a period' {
+        $bad = @(foreach ($c in $script:TtCodeControls) {
+                foreach ($tip in @($c.Tips | Where-Object { $_ -match "^'.*'$" })) {
+                    $value = $tip.Substring(1, $tip.Length - 2)
+                    if ($value -notmatch '^[\x20-\x7E]+\.$' -or $value.TrimEnd('.') -match '\.\s' -or $value.Length -gt $script:TtMaxLength) { '{0}: {1}' -f $c.Name, $value }
+                }
+            })
+        # The two sentences of the older tooltips of the path and site boxes stay as they are.
+        @($bad | Where-Object { $_ -notmatch '^\$(auditTxt|runsTxt|txtSite):' }) | Should -BeNullOrEmpty
+    }
+
+    It 'gives every labeled button and check box of the dialog XAML a tooltip' {
+        $missing = @(foreach ($doc in @(Get-TtDocument -RelativePath 'start-deploymenthelper.ps1')) {
+                [xml]$x = $doc.Replace('<!--SHARED_STYLES-->', '')
+                foreach ($el in @($x.SelectNodes('//*'))) {
+                    if ($el.LocalName -notin 'Button', 'CheckBox', 'RadioButton', 'ToggleButton') { continue }
+                    $label = $el.GetAttribute('Content')
+                    if ($label -in 'Close', 'Cancel', 'OK', 'Continue') { continue }
+                    if (-not $el.GetAttribute('ToolTip')) { '{0} {1} {2}' -f $el.LocalName, $el.GetAttribute('Name', $script:TtKeyNamespace), $label }
+                }
+            })
+        $missing | Should -BeNullOrEmpty
+    }
+}
