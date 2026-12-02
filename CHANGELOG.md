@@ -1,32 +1,41 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.01.0033] - 2026-12-01
+
+## 24 changes: site work off the window thread, tooltips and fixes
 
 ### Changed
 
-- Run every Configuration Manager call of the window in the background: connect, validate, deploy, distribute content, ring validation, ring runs, promote, the open runs, the update rollout and the lookups after Browse. The window stays responsive.
-- Show a progress dialog with Cancel for each of these actions. A call that changes the site finishes first. The window then says what was and was not created. Open Runs can update local run files while it reads the site, so its Cancel lets the run in work finish.
-- Refuse to close the window while such an action runs.
-- Stop a ring run at Cancel when the audit log probe is the last step before the create, and keep the fact that the content was sent.
-- Refuse to create a Required ring whose deadline has passed at the moment of the create. Review a new schedule instead.
-- Check the run file again under the lock before ring 1 of a new run is created, so that another session that promoted ring 1 is not overwritten.
-- Say that a ring is still Creating when the run file cannot record that the create was cancelled or failed.
-- Stop a rollout stage before the next item when the run file cannot record progress, and name the items that did not run.
-- Reset the validation when the site code or the SMS Provider changes. Refuse work when either is not set.
-- Do not accept the result of a connect that was cancelled.
-- Say that every group was sent after a Cancel in the last group only when no group failed.
-- Report a rollout dry run that stopped by an error as a failure.
-- Say in the tooltip of the deadline offset that 0 leaves the deadline unchanged.
-- Reject a handoff that is too deep to check or that is an array, and read and write one file for a relative path.
-- Report an error that a site action writes without stopping, with the result of the steps that finished.
-- Enter the site drive again when an earlier action left the location on another drive.
-- Drop a site action at once when Cancel is selected while the connection is made.
-- Dispose a background pipeline that was abandoned, after it stops.
-- Stop the queued items of a read-only action at Cancel.
+- Run every site action in the background behind a progress dialog with Cancel.
+- Finish a started site change on Cancel, then report what was and was not created.
+- Refuse to close the window while a site action runs.
 
 ### Added
 
-- Tooltips for the Options pages, the template editor, the log menu and the dialog controls that had none.
+- Add tooltips to the Options pages, template editor, log menu and dialog controls.
+
+### Fixed
+
+- Record that content was sent when Cancel stops a ring run before its create.
+- Refuse to create a Required ring when its deadline has already passed.
+- Re-check the run file before creating ring 1, so another session's promotion survives.
+- Show a ring as Creating when the run file cannot record its cancel or failure.
+- Stop a rollout stage when progress cannot be recorded, and name the items not run.
+- Reset the deployment validation when the site code or the SMS Provider changes.
+- Refuse site work when the site code or the SMS Provider is not set.
+- Ignore the result of a connect that was cancelled.
+- Say every group was sent after Cancel in the last group only if none failed.
+- Report a rollout dry run that stopped by an error as a failure.
+- Explain in the deadline offset tooltip that 0 leaves the deadline unchanged.
+- Reject a handoff that is too deep to check.
+- Reject a handoff that is an array.
+- Read and write one file for a relative handoff path.
+- Report an error that a site action writes without stopping, with the finished steps.
+- Enter the site drive again when an earlier action left another drive current.
+- Drop a read-only site action at once when Cancel is selected while connecting.
+- Dispose an abandoned background pipeline after it stops.
+- Stop the queued items of a read-only action at Cancel.
+- End the background session thread so the process no longer crashes on exit.
 
 ## [2026.11.23.0032] - 2026-11-23
 
