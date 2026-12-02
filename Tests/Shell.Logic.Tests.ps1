@@ -12,12 +12,12 @@ BeforeAll {
     $script:ShellPath = Join-Path $script:AppRoot 'start-deploymenthelper.ps1'
     $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile($script:ShellPath, [ref]$null, [ref]$null)
     $wanted = 'Get-DhPreferences', 'Save-DhPreferences', 'Get-WindowStatePath', 'Add-LogLine', 'Set-StatusText',
-        'Show-AuditWriteFailure', 'Test-DeploymentAuditReady', 'Test-NoCurrentDuplicateDeployment',
+        'Show-AuditWriteFailure', 'Test-DeploymentAuditReady', 'Get-DhWorkErrorText', 'Show-DhReadFailure', 'Show-DhOutcome',
         'Update-FooterSite', 'Set-CheckGlyph', 'Reset-ValidationUi', 'Set-NotificationItems', 'Connect-IfNeeded',
         'Test-DeploymentNotification', 'Test-DeploymentSchedule',
-        'Get-DPGroupsLoaded', 'Update-DPPickerButtonLabel', 'Get-CurrentDistributionTarget', 'Get-CurrentDistributionType',
+        'Get-DPGroupsLoaded', 'Update-DPPickerButtonLabel', 'Get-CurrentDistributionType', 'Invoke-DhWork',
         'Get-RingSelectedType', 'Get-RingSelectedPlan', 'Format-RingDate', 'Reset-RingValidation',
-        'Format-RingMessageList', 'Format-RingLine', 'Get-RingRecordedId', 'Format-RolloutPlanLine'
+        'Format-RingMessageList', 'Format-RingLine', 'Format-RolloutPlanLine'
     foreach ($n in $wanted) {
         $def = $script:Ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true)
         if (-not $def) { throw "function $n not found in the script" }
@@ -145,10 +145,9 @@ Describe 'Update-DPPickerButtonLabel' {
 
 Describe 'Distribution target of the current workflow' {
     BeforeEach {
-        $txtTargetName = [PSCustomObject]@{ Text = '  Target One  ' }
-        Mock Test-ApplicationExists { [PSCustomObject]@{ Kind = 'app'; Name = $ApplicationName } }
-        Mock Test-PackageExists { [PSCustomObject]@{ Kind = 'pkg'; Name = $PackageName } }
-        Mock Test-TaskSequenceExists { [PSCustomObject]@{ Kind = 'ts'; Name = $TaskSequenceName } }
+        Mock Test-ApplicationExists -ModuleName DeploymentHelperCommon { [PSCustomObject]@{ Kind = 'app'; Name = $ApplicationName } }
+        Mock Test-PackageExists -ModuleName DeploymentHelperCommon { [PSCustomObject]@{ Kind = 'pkg'; Name = $PackageName } }
+        Mock Test-TaskSequenceExists -ModuleName DeploymentHelperCommon { [PSCustomObject]@{ Kind = 'ts'; Name = $TaskSequenceName } }
     }
 
     It 'maps the workflow <Type> to the distribution type <Expected>' -ForEach @(
@@ -167,24 +166,19 @@ Describe 'Distribution target of the current workflow' {
         @{ Type = 'Packages'; Kind = 'pkg' }
         @{ Type = 'TaskSequences'; Kind = 'ts' }
     ) {
-        $script:CurrentType = $Type
-        $t = Get-CurrentDistributionTarget
+        $t = Get-DhDistributionTarget -Workflow $Type -Name '  Target One  '
         $t.Kind | Should -Be $Kind
         $t.Name | Should -Be 'Target One'
     }
 
     It 'returns nothing for an empty name, and calls no lookup' {
-        $script:CurrentType = 'Apps'
-        $txtTargetName.Text = '   '
-        Get-CurrentDistributionTarget | Should -BeNullOrEmpty
-        $txtTargetName.Text = $null
-        Get-CurrentDistributionTarget | Should -BeNullOrEmpty
-        Should -Invoke Test-ApplicationExists -Times 0 -Exactly
+        Get-DhDistributionTarget -Workflow 'Apps' -Name '   ' | Should -BeNullOrEmpty
+        Get-DhDistributionTarget -Workflow 'Apps' -Name $null | Should -BeNullOrEmpty
+        Should -Invoke Test-ApplicationExists -ModuleName DeploymentHelperCommon -Times 0 -Exactly
     }
 
     It 'returns nothing for a workflow without a distribution target' {
-        $script:CurrentType = 'SUG'
-        Get-CurrentDistributionTarget | Should -BeNullOrEmpty
+        Get-DhDistributionTarget -Workflow 'SUG' -Name 'Target One' | Should -BeNullOrEmpty
     }
 }
 
@@ -259,15 +253,8 @@ Describe 'Audit log guards' {
     }
 }
 
-Describe 'Test-NoCurrentDuplicateDeployment' {
+Describe 'Final duplicate check' {
     BeforeEach {
-        $txtStatus = [PSCustomObject]@{ Text = '' }
-        $txtLog = [PSCustomObject]@{ Text = '' }
-        $txtLog | Add-Member -MemberType ScriptMethod -Name AppendText -Value { param($t) $this.Text += $t }
-        $txtLog | Add-Member -MemberType ScriptMethod -Name ScrollToEnd -Value { }
-        $window = [PSCustomObject]@{ Name = 'owner' }
-        $script:Shown = [System.Collections.ArrayList]::new()
-        Mock Show-ThemedMessage { [void]$script:Shown.Add($Message); 'OK' }
         $script:Target = [PSCustomObject]@{ LocalizedDisplayName = 'App One'; PackageID = 'MCM00010' }
         $script:Coll = [PSCustomObject]@{ Name = 'Pilot' }
     }
@@ -278,26 +265,24 @@ Describe 'Test-NoCurrentDuplicateDeployment' {
         @{ Type = 'TaskSequence'; Command = 'Test-DuplicateTaskSequenceDeployment' }
         @{ Type = 'SUG'; Command = 'Test-DuplicateSUGDeployment' }
     ) {
-        Mock Test-DuplicateDeployment { $null }
-        Mock Test-DuplicatePackageDeployment { $null }
-        Mock Test-DuplicateTaskSequenceDeployment { $null }
-        Mock Test-DuplicateSUGDeployment { $null }
-        Test-NoCurrentDuplicateDeployment -Type $Type -TargetObject $script:Target -Collection $script:Coll -ProgramName 'Install' | Should -BeTrue
-        Should -Invoke $Command -Times 1 -Exactly
-        $script:Shown.Count | Should -Be 0
+        Mock Test-DuplicateDeployment -ModuleName DeploymentHelperCommon { $null }
+        Mock Test-DuplicatePackageDeployment -ModuleName DeploymentHelperCommon { $null }
+        Mock Test-DuplicateTaskSequenceDeployment -ModuleName DeploymentHelperCommon { $null }
+        Mock Test-DuplicateSUGDeployment -ModuleName DeploymentHelperCommon { $null }
+        Get-DhDuplicateBlockMessage -Type $Type -TargetObject $script:Target -Collection $script:Coll -ProgramName 'Install' | Should -Be ''
+        Should -Invoke $Command -ModuleName DeploymentHelperCommon -Times 1 -Exactly
     }
 
     It 'blocks when a matching deployment now exists' {
-        Mock Test-DuplicateDeployment { [PSCustomObject]@{ DeploymentID = 'MCM2001A' } }
-        Test-NoCurrentDuplicateDeployment -Type Application -TargetObject $script:Target -Collection $script:Coll | Should -BeFalse
-        $script:Shown[0] | Should -Be "A matching deployment now exists on 'Pilot'. No duplicate was created."
-        $txtStatus.Text | Should -Be 'Deployment blocked by the final duplicate check.'
+        Mock Test-DuplicateDeployment -ModuleName DeploymentHelperCommon { [PSCustomObject]@{ DeploymentID = 'MCM2001A' } }
+        Get-DhDuplicateBlockMessage -Type Application -TargetObject $script:Target -Collection $script:Coll |
+            Should -Be "A matching deployment now exists on 'Pilot'. No duplicate was created."
     }
 
     It 'blocks, and creates nothing, when the recheck itself failed' {
-        Mock Test-DuplicateDeployment { [PSCustomObject]@{ DuplicateCheckFailed = $true; Error = 'The site did not answer.' } }
-        Test-NoCurrentDuplicateDeployment -Type Application -TargetObject $script:Target -Collection $script:Coll | Should -BeFalse
-        $script:Shown[0] | Should -Be 'Could not recheck for a duplicate deployment: The site did not answer.. No deployment was created.'
+        Mock Test-DuplicateDeployment -ModuleName DeploymentHelperCommon { [PSCustomObject]@{ DuplicateCheckFailed = $true; Error = 'The site did not answer.' } }
+        Get-DhDuplicateBlockMessage -Type Application -TargetObject $script:Target -Collection $script:Coll |
+            Should -Be 'Could not recheck for a duplicate deployment: The site did not answer.. No deployment was created.'
     }
 }
 
@@ -391,26 +376,18 @@ Describe 'Connect-IfNeeded' {
         $txtLog = [PSCustomObject]@{ Text = '' }
         $txtLog | Add-Member -MemberType ScriptMethod -Name AppendText -Value { param($t) $this.Text += $t }
         $txtLog | Add-Member -MemberType ScriptMethod -Name ScrollToEnd -Value { }
-        $window = [PSCustomObject]@{ Cursor = $null }
+        $window = [PSCustomObject]@{ Name = 'owner' }
         $global:Prefs = @{ SiteCode = 'MCM'; SMSProvider = 'cm01.contoso.com' }
         $script:ConnectedToCM = $false
         Mock Update-FooterSite { }
-        Mock Test-CMConnection { $true }
-        Mock Connect-CMSite { $true }
+        Mock Invoke-DhWork { [PSCustomObject]@{ Result = $true; Error = $null; Abandoned = $false; ConnectFailed = $false } }
     }
     AfterAll { Remove-Variable -Name Prefs -Scope Global -ErrorAction SilentlyContinue }
 
     It 'does not connect again when the session is connected' {
         $script:ConnectedToCM = $true
         Connect-IfNeeded | Should -BeTrue
-        Should -Invoke Connect-CMSite -Times 0 -Exactly
-    }
-
-    It 'connects again when the flag is set but the connection is gone' {
-        $script:ConnectedToCM = $true
-        Mock Test-CMConnection { $false }
-        Connect-IfNeeded | Should -BeTrue
-        Should -Invoke Connect-CMSite -Times 1 -Exactly
+        Should -Invoke Invoke-DhWork -Times 0 -Exactly
     }
 
     It 'says what to do when the <Case> is missing, and calls no site' -ForEach @(
@@ -421,30 +398,29 @@ Describe 'Connect-IfNeeded' {
         Connect-IfNeeded | Should -BeFalse
         $txtStatus.Text | Should -Be 'Connection not configured.'
         $txtLog.Text | Should -Match 'Open Options > Connection'
-        Should -Invoke Connect-CMSite -Times 0 -Exactly
+        Should -Invoke Invoke-DhWork -Times 0 -Exactly
     }
 
-    It 'connects with the saved site code and provider, resets the cursor and updates the footer' {
+    It 'connects in the background as read-only work and updates the footer' {
         Connect-IfNeeded | Should -BeTrue
-        Should -Invoke Connect-CMSite -Times 1 -Exactly -ParameterFilter { $SiteCode -eq 'MCM' -and $SMSProvider -eq 'cm01.contoso.com' }
+        Should -Invoke Invoke-DhWork -Times 1 -Exactly -ParameterFilter { [bool]$ReadOnly }
         Should -Invoke Update-FooterSite -Times 1 -Exactly
         $script:ConnectedToCM | Should -BeTrue
         $txtStatus.Text | Should -Be 'Connected to MCM.'
-        $window.Cursor | Should -BeNullOrEmpty
     }
 
     It 'reports a failed connection in plain text and stays not connected' {
-        Mock Connect-CMSite { $false }
+        Mock Invoke-DhWork { [PSCustomObject]@{ Result = $null; Error = 'Could not connect.'; Abandoned = $false; ConnectFailed = $true } }
         Connect-IfNeeded | Should -BeFalse
         $script:ConnectedToCM | Should -BeFalse
         $txtStatus.Text | Should -Be 'Connection failed.'
         $txtLog.Text | Should -Match 'Failed to connect\. Check site code, provider, and ConfigurationManager module\.'
     }
 
-    It 'resets the cursor when the connect call throws' {
-        Mock Connect-CMSite { throw 'boom' }
-        { Connect-IfNeeded } | Should -Throw
-        $window.Cursor | Should -BeNullOrEmpty
+    It 'reports a cancelled connect' {
+        Mock Invoke-DhWork { [PSCustomObject]@{ Result = $null; Error = $null; Abandoned = $true; ConnectFailed = $false } }
+        Connect-IfNeeded | Should -BeFalse
+        $txtStatus.Text | Should -Be 'Connect cancelled.'
     }
 }
 
@@ -454,9 +430,16 @@ Describe 'Get-DPGroupsLoaded' {
         $txtLog = [PSCustomObject]@{ Text = '' }
         $txtLog | Add-Member -MemberType ScriptMethod -Name AppendText -Value { param($t) $this.Text += $t }
         $txtLog | Add-Member -MemberType ScriptMethod -Name ScrollToEnd -Value { }
+        $window = [PSCustomObject]@{ Name = 'owner' }
         $global:DPGroupsCache = $null
         Mock Connect-IfNeeded { $true }
         Mock Get-DPGroupList { @([PSCustomObject]@{ Name = 'DPG1' }, [PSCustomObject]@{ Name = 'DPG2' }) }
+        # The work runs here in place of the background runspace.
+        Mock Invoke-DhWork {
+            $state = @{}
+            & $ScriptBlock $state
+            [PSCustomObject]@{ Result = $state['Result']; Error = $null; Abandoned = $false; ConnectFailed = $false }
+        }
     }
     AfterAll { Remove-Variable -Name DPGroupsCache -Scope Global -ErrorAction SilentlyContinue }
 
@@ -478,6 +461,13 @@ Describe 'Get-DPGroupsLoaded' {
         @(Get-DPGroupsLoaded).Count | Should -Be 0
         Should -Invoke Get-DPGroupList -Times 0 -Exactly
         $global:DPGroupsCache | Should -BeNullOrEmpty
+    }
+
+    It 'keeps no cache when the load is cancelled' {
+        Mock Invoke-DhWork { [PSCustomObject]@{ Result = $null; Error = $null; Abandoned = $true; ConnectFailed = $false } }
+        @(Get-DPGroupsLoaded).Count | Should -Be 0
+        $global:DPGroupsCache | Should -BeNullOrEmpty
+        $txtLog.Text | Should -Match 'Distribution point group load cancelled\. Nothing was changed\.'
     }
 }
 
@@ -547,11 +537,11 @@ Describe 'Ring helpers' {
     }
 
     It 'records the unique deployment ID when there is one, and the deployment ID with a warning when there is not' {
-        Mock Write-Log { }
-        Get-RingRecordedId -Result @{ DeploymentUniqueID = '{GUID-1}'; DeploymentID = 'MCM2001A' } | Should -Be '{GUID-1}'
-        Should -Invoke Write-Log -Times 0 -Exactly
-        Get-RingRecordedId -Result @{ DeploymentUniqueID = $null; DeploymentID = 'MCM2001A' } | Should -Be 'MCM2001A'
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -match 'MCM2001A' }
+        Mock Write-Log -ModuleName DeploymentHelperCommon { }
+        Get-DhRingRecordedId -Result @{ DeploymentUniqueID = '{GUID-1}'; DeploymentID = 'MCM2001A' } | Should -Be '{GUID-1}'
+        Should -Invoke Write-Log -ModuleName DeploymentHelperCommon -Times 0 -Exactly
+        Get-DhRingRecordedId -Result @{ DeploymentUniqueID = $null; DeploymentID = 'MCM2001A' } | Should -Be 'MCM2001A'
+        Should -Invoke Write-Log -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -match 'MCM2001A' }
     }
 }
 

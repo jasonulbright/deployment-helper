@@ -1380,9 +1380,8 @@ Describe 'Invoke-DeploymentValidation' {
             $m.Value | Should -Not -Match 'Connect-IfNeeded|Test-[A-Za-z]+Exists|Test-CollectionValid|Test-ContentDistributed|Get-CM[A-Z]'
         }
         $work = [regex]::Match($shell, '(?s)function Start-ValidationWork \{.*?\r?\nfunction Complete-ValidationWork')
-        $work.Value | Should -Match 'Start-SuiteBgWork -Runspace \$script:ValidationRunspace'
+        $work.Value | Should -Match 'Invoke-DhWork -ReadOnly'
         $work.Value | Should -Match 'Invoke-DeploymentValidation'
-        $work.Value | Should -Match 'Connect-CMSite -SiteCode \$Site'
         $module = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Module\DeploymentHelperCommon.psm1') -Raw
         $fn = [regex]::Match($module, '(?s)function Invoke-DeploymentValidation \{.*?\r?\nfunction Test-SUGExists')
         $fn.Value | Should -Not -Match '\$window|\$script:glyph|Set-CheckGlyph|Add-LogLine|Set-StatusText'

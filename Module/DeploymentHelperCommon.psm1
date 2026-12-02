@@ -4341,3 +4341,865 @@ function Resolve-DhStorePath {
     $name = switch ($Store) { 'AuditLog' { 'deployment-audit.jsonl' } 'RingPlans' { 'rings' } 'RingRuns' { 'rings\runs' } 'Rollouts' { 'rollouts' } }
     return (Resolve-SuiteToolPath -Site $Site -Name $name -LegacyPath $legacy -File:($Store -eq 'AuditLog') -Create:$Create)
 }
+
+# =============================================================================
+# Site work of the window (Q-143)
+# =============================================================================
+# The window runs each function below in a background runspace with Invoke-SuiteUiWork. A function shows no dialog and
+# touches no control. It gets the shared State hashtable ($null in a test without a window): it sets State['Progress']
+# for the progress dialog, reads the Cancel flag between two steps (never inside a write), and hands each log line to
+# the window with Add-SuiteWorkItem. It sets State['Result'] before the first write and updates it as it goes, so that
+# a cancelled or failed run still says what was and was not done.
+
+function Set-DhWorkProgress {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Sets the text of the progress dialog.')]
+    param($State, [Parameter(Mandatory)][string]$Text)
+    if ($State) { $State['Progress'] = $Text }
+}
+
+function Set-DhWorkResult {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Sets the result of the work in memory.')]
+    param($State, [Parameter(Mandatory)]$Result)
+    if ($State) { $State['Result'] = $Result }
+}
+
+function Get-DhDuplicateBlockMessage {
+    <#
+    .SYNOPSIS
+        Reads the duplicate check right before a create. Returns '' when no matching deployment exists, else the
+        text that says why nothing is created.
+    #>
+    param(
+        [Parameter(Mandatory)][ValidateSet('Application', 'Package', 'TaskSequence', 'SUG')][string]$Type,
+        [Parameter(Mandatory)]$TargetObject,
+        [Parameter(Mandatory)]$Collection,
+        [string]$ProgramName
+    )
+
+    $duplicate = switch ($Type) {
+        'Application'  { Test-DuplicateDeployment -ApplicationName $TargetObject.LocalizedDisplayName -CollectionName $Collection.Name }
+        'Package'      { Test-DuplicatePackageDeployment -PackageID $TargetObject.PackageID -ProgramName $ProgramName -CollectionName $Collection.Name }
+        'TaskSequence' { Test-DuplicateTaskSequenceDeployment -TaskSequencePackageId $TargetObject.PackageID -CollectionName $Collection.Name }
+        'SUG'          { Test-DuplicateSUGDeployment -SUGName $TargetObject.LocalizedDisplayName -CollectionName $Collection.Name }
+    }
+    $checkFailure = Get-DuplicateCheckFailure -Result $duplicate
+    if ($checkFailure) { return ("Could not recheck for a duplicate deployment: {0}. No deployment was created." -f $checkFailure.Error) }
+    if ($null -ne $duplicate) { return ("A matching deployment now exists on '{0}'. No duplicate was created." -f $Collection.Name) }
+    return ''
+}
+
+function Invoke-DhGuardedDeployment {
+    <#
+    .SYNOPSIS
+        Creates one deployment from the window: duplicate recheck, audit log check, create, audit record.
+    .OUTPUTS
+        Outcome: Cancelled (nothing was created), Duplicate or AuditBlocked (nothing was created, Message says why),
+        Creating (the create call did not return: the result is not known), Done (Result and Audit are set).
+        CancelLate is true when Cancel was selected after the create call started.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='The window confirms the deployment before this function runs.')]
+    param(
+        $State,
+        [Parameter(Mandatory)][ValidateSet('Application', 'Package', 'TaskSequence', 'SUG')][string]$Type,
+        [Parameter(Mandatory)][hashtable]$Parameters,
+        [Parameter(Mandatory)][string]$AuditLogPath
+    )
+    $targetKey = if ($Type -eq 'SUG') { 'SUG' } else { $Type }
+    $target = $Parameters[$targetKey]
+    $collection = $Parameters['Collection']
+    $program = [string]$Parameters['ProgramName']
+    $out = @{ Outcome = 'Cancelled'; Message = ''; Result = $null; Audit = $null; CancelLate = $false }
+    Set-DhWorkResult -State $State -Result $out
+    if (Test-SuiteWorkCancel -State $State) { return $out }
+
+    Set-DhWorkProgress -State $State -Text 'Checking again for a matching deployment...'
+    $duplicate = Get-DhDuplicateBlockMessage -Type $Type -TargetObject $target -Collection $collection -ProgramName $program
+    if ($duplicate) { $out.Outcome = 'Duplicate'; $out.Message = $duplicate; return $out }
+    $gate = Test-DeploymentLogWritable -LogPath $AuditLogPath
+    if (-not $gate.Success) { $out.Outcome = 'AuditBlocked'; $out.Message = [string]$gate.Error; return $out }
+    if (Test-SuiteWorkCancel -State $State) { return $out }
+
+    Set-DhWorkProgress -State $State -Text 'Creating the deployment. This step cannot be stopped.'
+    $out.Outcome = 'Creating'
+    $result = switch ($Type) {
+        'Application'  { Invoke-ApplicationDeployment @Parameters }
+        'Package'      { Invoke-PackageDeployment @Parameters }
+        'TaskSequence' { Invoke-TaskSequenceDeployment @Parameters }
+        'SUG'          { Invoke-SUGDeployment @Parameters }
+    }
+    $out.Result = $result
+
+    $purpose = [string]$Parameters['DeployPurpose']
+    $deadline = if ($Parameters['DeadlineDateTime']) { ([datetime]$Parameters['DeadlineDateTime']).ToString('yyyy-MM-ddTHH:mm:ss') } else { $null }
+    $name = switch ($Type) {
+        'Package'      { $target.Name }
+        'TaskSequence' { $target.Name }
+        default        { $target.LocalizedDisplayName }
+    }
+    $version = switch ($Type) {
+        'Application'  { $target.SoftwareVersion }
+        'Package'      { $program }
+        'TaskSequence' { [string]$Parameters['Availability'] }
+        'SUG'          { "($($target.NumberOfUpdates) updates)" }
+    }
+    $record = @{
+        DeploymentType     = $Type
+        ApplicationName    = $name
+        ApplicationVersion = $version
+        CollectionName     = $collection.Name
+        CollectionID       = $collection.CollectionID
+        MemberCount        = $collection.MemberCount
+        DeployPurpose      = $purpose
+        DeadlineDateTime   = $deadline
+        DeploymentID       = $result.DeploymentID
+        Result             = if ($result.Success) { 'Success' } else { ('Failed: {0}' -f $(if ($result.ErrorDetail) { $result.ErrorDetail } else { $result.Error })) }
+    }
+    $out.Audit = Write-DeploymentLog -LogPath $AuditLogPath -Record $record
+    $out.CancelLate = Test-SuiteWorkCancel -State $State
+    $out.Outcome = 'Done'
+    return $out
+}
+
+function Get-DhDistributionTarget {
+    <#
+    .SYNOPSIS
+        Reads the object of a workflow (Apps, Packages, TaskSequences) by name. Nothing for another workflow.
+    #>
+    param([Parameter(Mandatory)][string]$Workflow, [AllowEmptyString()][AllowNull()][string]$Name)
+    if ($null -ne $Name) { $Name = $Name.Trim() }
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $null }
+    switch ($Workflow) {
+        'Apps'          { return Test-ApplicationExists -ApplicationName $Name }
+        'Packages'      { return Test-PackageExists     -PackageName     $Name }
+        'TaskSequences' { return Test-TaskSequenceExists -TaskSequenceName $Name }
+        default         { return $null }
+    }
+}
+
+function Get-DhContentObjectId {
+    # The content tracking ID differs by type: an application is tracked by its ModelName (CI_UniqueID without the
+    # revision suffix), the other objects by their PackageID.
+    param([Parameter(Mandatory)][string]$Workflow, [Parameter(Mandatory)]$TargetObject)
+    if ($Workflow -eq 'Apps' -and $TargetObject.PSObject.Properties['CI_UniqueID'] -and $TargetObject.CI_UniqueID) {
+        return (([string]$TargetObject.CI_UniqueID) -replace '/\d+$', '')
+    }
+    return [string]$TargetObject.PackageID
+}
+
+function Get-DhDpPickerData {
+    <#
+    .SYNOPSIS
+        Reads what the distribution point group picker needs: the object, the groups of the site and the groups that
+        have the content already. -Groups gives the cached group names, so that they are not read again.
+    #>
+    param(
+        $State,
+        [Parameter(Mandatory)][string]$Workflow,
+        [AllowEmptyString()][string]$Name,
+        [AllowNull()][string[]]$Groups
+    )
+    $out = @{ Found = $false; Groups = $null; AlreadyTargeted = @() }
+    Set-DhWorkResult -State $State -Result $out
+    Set-DhWorkProgress -State $State -Text 'Reading the object...'
+    $target = Get-DhDistributionTarget -Workflow $Workflow -Name $Name
+    if (-not $target) { return $out }
+    $out.Found = $true
+    if ($null -eq $Groups) {
+        Set-DhWorkProgress -State $State -Text 'Reading the distribution point groups...'
+        $Groups = @(Get-DPGroupList | ForEach-Object { [string]$_.Name })
+    }
+    $out.Groups = @($Groups)
+    if ($out.Groups.Count -gt 0) {
+        Set-DhWorkProgress -State $State -Text 'Reading which groups have the content...'
+        $out.AlreadyTargeted = @(Get-ContentTargetedDPGroups -ObjectID (Get-DhContentObjectId -Workflow $Workflow -TargetObject $target))
+    }
+    return $out
+}
+
+function Invoke-DhContentDistribution {
+    <#
+    .SYNOPSIS
+        Distributes the content of one object to distribution point groups, one group at a time. Cancel stops before
+        the next group. The result names the groups that were sent and the groups that were not.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='The user selects the groups and Distribute Content.')]
+    param(
+        $State,
+        [Parameter(Mandatory)][ValidateSet('Apps', 'Packages', 'TaskSequences')][string]$Workflow,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Name,
+        [Parameter(Mandatory)][string[]]$DPGroupNames
+    )
+    $out = @{ Found = $false; Results = @(); NotSent = @($DPGroupNames); Current = ''; Cancelled = $false }
+    Set-DhWorkResult -State $State -Result $out
+    Set-DhWorkProgress -State $State -Text 'Reading the object...'
+    $target = Get-DhDistributionTarget -Workflow $Workflow -Name $Name
+    if (-not $target) { return $out }
+    $out.Found = $true
+    $type = switch ($Workflow) { 'Apps' { 'Application' } 'Packages' { 'Package' } 'TaskSequences' { 'TaskSequence' } }
+    $n = 0
+    foreach ($group in $DPGroupNames) {
+        if (Test-SuiteWorkCancel -State $State) { $out.Cancelled = $true; break }
+        $n++
+        Set-DhWorkProgress -State $State -Text ('Distributing to group {0} of {1}: {2}' -f $n, $DPGroupNames.Count, $group)
+        $out.Current = $group
+        $one = @(Invoke-ContentDistributionToGroups -Type $type -TargetObject $target -DPGroupNames @($group))
+        $out.Results += $one
+        $out.Current = ''
+        $out.NotSent = @($DPGroupNames | Select-Object -Skip $n)
+    }
+    return $out
+}
+
+function Get-DhPackageProgramList {
+    <#
+    .SYNOPSIS
+        Reads the programs of a package by name. Found is false when the package is not found.
+    #>
+    param([Parameter(Mandatory)][string]$PackageName)
+    $package = Test-PackageExists -PackageName $PackageName
+    if (-not $package) { return @{ Found = $false; Programs = @() } }
+    return @{ Found = $true; Programs = @(Get-CMPackagePrograms -Package $package) }
+}
+
+function Invoke-DhRingStep {
+    <#
+    .SYNOPSIS
+        Distributes to the ring's distribution point group when it has one, creates the ring's
+        deployment, and writes its audit record. Returns the deployment result.
+    .DESCRIPTION
+        Cancel stops before the content is distributed or before the deployment is created. The result then has
+        Cancelled and an error text that says what was done. A create call that started is not stopped.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='The window confirms the ring run before this function runs.')]
+    param(
+        $State,
+        [Parameter(Mandatory)][hashtable]$Validated,
+        [Parameter(Mandatory)]$Ring,
+        [Parameter(Mandatory)]$Collection,
+        [Parameter(Mandatory)][string]$RunId,
+        [Parameter(Mandatory)][string]$AuditLogPath
+    )
+
+    $label = Get-RingLabel -Ring $Ring
+    if (Test-SuiteWorkCancel -State $State) {
+        return @{ Success = $false; Cancelled = $true; DeploymentID = $null; DeploymentUniqueID = $null; AuditLogged = $true; AuditError = ''; Error = 'Cancelled before this ring started. Nothing was changed.' }
+    }
+    $result = $null
+    $sent = $false
+    $current = @{} + $Validated
+    $identity = Get-RingObjectIdentity -Type $Validated.Type -TargetObject $Validated.Object -ProgramName $Validated.ProgramName
+    Set-DhWorkProgress -State $State -Text ('{0}: checking...' -f $label)
+    $pre = Test-RingPreflight -Type $Validated.Type -ObjectName $Validated.Name -ProgramName $Validated.ProgramName `
+        -Rings @($Ring) -ExpectedObjectId $identity.ID -SkipContentCheck
+    if (-not $pre.Ok) {
+        $why = if ($pre.ObjectMessage) { $pre.ObjectMessage } else { $pre.Rings[0].Message }
+        $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = ("Pre-create validation failed: {0}" -f $why) }
+    }
+    else {
+        $current.Object = $pre.Object
+        $Collection = $pre.Rings[0].Collection
+
+        if ($Ring.DPGroup -and $current.Type -ne 'SUG') {
+            $auditGate = Test-DeploymentLogWritable -LogPath $AuditLogPath
+            if (-not $auditGate.Success) {
+                $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = ("Audit log unavailable; content and deployment were not changed: {0}" -f $auditGate.Error) }
+            }
+        }
+
+        if ($Ring.DPGroup -and $current.Type -ne 'SUG' -and $null -eq $result) {
+            if (Test-SuiteWorkCancel -State $State) {
+                return @{ Success = $false; Cancelled = $true; DeploymentID = $null; DeploymentUniqueID = $null; AuditLogged = $true; AuditError = ''; Error = 'Cancelled before the content was distributed. Nothing was changed.' }
+            }
+            Set-DhWorkProgress -State $State -Text ('{0}: distributing content to {1}...' -f $label, $Ring.DPGroup)
+            $dp = @(Invoke-ContentDistributionToGroups -Type $current.Type -TargetObject $current.Object -DPGroupNames @([string]$Ring.DPGroup))
+            $failed = @($dp | Where-Object { -not $_.Success })
+            if ($failed.Count -gt 0) {
+                $msg = ("Distribution to distribution point group '{0}' failed: {1}. The deployment was not created." -f $Ring.DPGroup, $failed[0].Error)
+                $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = $msg }
+            }
+            else {
+                $sent = $true
+                Add-SuiteWorkItem -State $State -Item ('{0}: content sent to distribution point group {1}.' -f $label, $Ring.DPGroup)
+                # A deployment another session creates during the distribution
+                # call would pass the first check; the check runs again here.
+                $pre = Test-RingPreflight -Type $current.Type -ObjectName $current.Name -ProgramName $current.ProgramName `
+                    -Rings @($Ring) -ExpectedObjectId $identity.ID -SkipContentCheck
+                if (-not $pre.Ok) {
+                    $why = if ($pre.ObjectMessage) { $pre.ObjectMessage } else { $pre.Rings[0].Message }
+                    $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = ("Pre-create validation failed after content distribution: {0}" -f $why) }
+                }
+                else {
+                    $current.Object = $pre.Object
+                    $Collection = $pre.Rings[0].Collection
+                }
+            }
+        }
+
+        if ($null -eq $result -and (Test-SuiteWorkCancel -State $State)) {
+            $why = if ($sent) { ('Cancelled. The content was sent to distribution point group {0}; the deployment was not created.' -f $Ring.DPGroup) } else { 'Cancelled before the deployment was created. Nothing was changed.' }
+            if (-not $sent) {
+                return @{ Success = $false; Cancelled = $true; DeploymentID = $null; DeploymentUniqueID = $null; AuditLogged = $true; AuditError = ''; Error = $why }
+            }
+            $result = @{ Success = $false; Cancelled = $true; DeploymentID = $null; DeploymentUniqueID = $null; Error = $why }
+        }
+
+        if ($null -eq $result) {
+            $auditGate = Test-DeploymentLogWritable -LogPath $AuditLogPath
+            if (-not $auditGate.Success) {
+                $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = ("Audit log unavailable; deployment was not created: {0}" -f $auditGate.Error) }
+            }
+            elseif (Test-SuiteWorkCancel -State $State) {
+                # The audit probe opens a file and can take time: Cancel in that time still stops the create.
+                if (-not $sent) {
+                    return @{ Success = $false; Cancelled = $true; DeploymentID = $null; DeploymentUniqueID = $null; AuditLogged = $true; AuditError = ''; Error = 'Cancelled before the deployment was created. Nothing was changed.' }
+                }
+                $result = @{ Success = $false; Cancelled = $true; DeploymentID = $null; DeploymentUniqueID = $null; Error = ('Cancelled. The content was sent to distribution point group {0}; the deployment was not created.' -f $Ring.DPGroup) }
+            }
+            else {
+                # The deadline was checked when the plan was validated. Distribution or an earlier ring can take long, so it is
+                # checked again at the moment of the create: a deadline in the past makes the site enforce at once.
+                $expired = $null
+                if ([string]$Ring.Purpose -eq 'Required') {
+                    $deadline = ConvertFrom-RingDateText $Ring.DeadlineDateTime
+                    if ($null -ne $deadline -and $deadline -le (Get-RingNow -TimeBasedOn ([string]$current.Plan.TimeBasedOn))) { $expired = $deadline }
+                }
+                if ($null -ne $expired) {
+                    $sentText = if ($sent) { (' The content was sent to distribution point group {0}.' -f $Ring.DPGroup) } else { '' }
+                    $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null
+                        Error = ('The deadline {0} of {1} has passed. The deployment was not created.{2} Review a new schedule and run the ring again.' -f $expired.ToString('yyyy-MM-dd HH:mm'), $label, $sentText) }
+                }
+                else {
+                    Set-DhWorkProgress -State $State -Text ('{0}: creating the deployment. This step cannot be stopped.' -f $label)
+                    $result = Invoke-RingDeployment -Type $current.Type -TargetObject $current.Object -Collection $Collection `
+                        -Ring $Ring -ProgramName $current.ProgramName -TimeBasedOn $current.Plan.TimeBasedOn
+                }
+            }
+        }
+    }
+    $record = New-RingAuditRecord -Type $current.Type -TargetObject $current.Object -Collection $Collection -Ring $Ring `
+        -Result $result -PlanName $Validated.Plan.Name -RunId $RunId -ProgramName $Validated.ProgramName
+    $audit = Write-DeploymentLog -LogPath $AuditLogPath -Record $record
+    $result.AuditLogged = [bool]$audit.Success
+    $result.AuditError = [string]$audit.Error
+
+    if ($result.Success) {
+        Add-SuiteWorkItem -State $State -Item ('{0} created: {1} -> {2} (DeploymentID {3}).' -f $label, $Validated.Name, $Collection.Name, $result.DeploymentID)
+        if (-not $audit.Success) {
+            Add-SuiteWorkItem -State $State -Item ('{0}: deployment exists, but the audit record failed: {1}' -f $label, $audit.Error)
+        }
+    }
+    else {
+        if (-not $audit.Success) { $result.Error += (" Audit record also failed: {0}" -f $audit.Error) }
+        Add-SuiteWorkItem -State $State -Item ('{0} failed: {1}' -f $label, $result.Error)
+    }
+    return $result
+}
+
+function Get-DhRingRecordedId {
+    param([Parameter(Mandatory)][hashtable]$Result)
+    if ($Result.DeploymentUniqueID) { return [string]$Result.DeploymentUniqueID }
+    Write-Log ('No unique deployment ID returned; recording {0}. Reconcile confirms it by collection.' -f $Result.DeploymentID) -Level WARN
+    return [string]$Result.DeploymentID
+}
+
+function Invoke-DhRingRunAll {
+    <#
+    .SYNOPSIS
+        Creates the deployment of every ring in order. A failure or Cancel stops the run before the next ring.
+    .OUTPUTS
+        Created (ring indexes), Checks (ring index to row text), Current (the ring that was in work when the work
+        ended without a result), Failure (Index, Error, Created) or $null, Cancelled.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='The window confirms the ring run before this function runs.')]
+    param(
+        $State,
+        [Parameter(Mandatory)][hashtable]$Validated,
+        [Parameter(Mandatory)][string]$RunId,
+        [Parameter(Mandatory)][string]$AuditLogPath
+    )
+    $out = @{ Created = @(); Checks = @{}; Current = 0; Failure = $null; Cancelled = $false }
+    Set-DhWorkResult -State $State -Result $out
+    foreach ($r in @($Validated.Rows)) {
+        $index = [int]$r.Index
+        if (Test-SuiteWorkCancel -State $State) { $out.Cancelled = $true; break }
+        $out.Current = $index
+        $res = Invoke-DhRingStep -State $State -Validated $Validated -Ring $r -Collection $Validated.Collections[$index] -RunId $RunId -AuditLogPath $AuditLogPath
+        $out.Current = 0
+        if ($res.Success) {
+            $text = ('Created: {0}' -f $res.DeploymentID)
+            $out.Created += $index
+            if (-not $res.AuditLogged) {
+                $out.Checks[$index] = $text + ' (audit write failed)'
+                $out.Failure = @{ Index = $index; Error = [string]$res.AuditError; Created = $true }
+                break
+            }
+            $out.Checks[$index] = $text
+        }
+        elseif ($res.Cancelled) {
+            $out.Cancelled = $true
+            $out.Checks[$index] = [string]$res.Error
+            break
+        }
+        else {
+            $out.Checks[$index] = ('Failed: {0}' -f $res.Error)
+            $out.Failure = @{ Index = $index; Error = $res.Error; Created = $false }
+            break
+        }
+    }
+    return $out
+}
+
+function Invoke-DhRingRunHeld {
+    <#
+    .SYNOPSIS
+        Starts a run with held rings: writes the run file, creates ring 1 and saves its state.
+    .OUTPUTS
+        Title, Message and Icon of the dialog that the window shows, Status (status bar text) and RowCheck (text of
+        the ring 1 row).
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='The window confirms the ring run before this function runs.')]
+    param(
+        $State,
+        [Parameter(Mandatory)][hashtable]$Validated,
+        [Parameter(Mandatory)][string]$RunId,
+        [Parameter(Mandatory)][string]$AuditLogPath,
+        [Parameter(Mandatory)][string]$RunFolder
+    )
+    $out = @{ Title = ''; Message = ''; Icon = 'Info'; Status = ''; RowCheck = $null; Cancelled = $false; RunPath = '' }
+    Set-DhWorkResult -State $State -Result $out
+    if (Test-SuiteWorkCancel -State $State) {
+        $out.Cancelled = $true; $out.Title = 'Ring Run Cancelled'; $out.Message = 'Cancelled. Nothing was created and no run file was written.'; $out.Status = 'Ring run cancelled. Nothing was created.'
+        return $out
+    }
+    $identity = Get-RingObjectIdentity -Type $Validated.Type -TargetObject $Validated.Object -ProgramName $Validated.ProgramName
+    $run = New-RingRun -PlanName $Validated.Plan.Name -Object $identity -Rings @($Validated.Rows) -RunId $RunId -TimeBasedOn $Validated.Plan.TimeBasedOn
+    $fileName = Get-RingRunFileName -PlanName $Validated.Plan.Name -ObjectKey $identity.ID -Stamp (Get-Date)
+
+    # The file exists before ring 1 is created, so a crash after the create
+    # still leaves a run that Promote can find.
+    try { $path = New-RingRunFile -Run $run -Folder $RunFolder -FileName $fileName }
+    catch {
+        $out.Title = 'Ring Run Not Started'; $out.Icon = 'Error'
+        $out.Message = ("The run file could not be written: {0}`n`nNothing was created." -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.'))
+        return $out
+    }
+    $out.RunPath = $path
+    Add-SuiteWorkItem -State $State -Item ('Run file written: {0}' -f $path)
+
+    $lock = $null
+    try {
+        $lock = Enter-RingRunLock -Path $path
+        # The file was visible before this lock: another session can have promoted ring 1 in between. Read it again and
+        # stop when ring 1 is no longer held, so that this start does not overwrite the newer state.
+        $onDisk = Read-RingRun -Path $path
+        $diskRing1 = Get-RingRunRing -Run $onDisk -RingIndex 1
+        if ($null -eq $diskRing1 -or [string]$diskRing1.Status -ne 'Held') {
+            $diskStatus = if ($diskRing1) { [string]$diskRing1.Status } else { 'missing' }
+            $out.Title = 'Ring Run Not Started'; $out.Icon = 'Warn'
+            $out.Message = ("Another session changed ring 1 of this run before it started (ring 1 is {0}). This start created nothing.`n`nRefresh Open Runs to see the run." -f $diskStatus)
+            $out.Status = 'Ring run not started. Another session changed ring 1.'
+            return $out
+        }
+        $run = $onDisk
+        $ring1 = Get-RingRunRing -Run $run -RingIndex 1
+        [void](Set-RingRunRingStatus -Run $run -RingIndex 1 -Status Creating)
+        try { Save-RingRun -Run $run -Path $path }
+        catch {
+            $out.Title = 'Ring Run Not Started'; $out.Icon = 'Error'
+            $out.Message = ("The run could not record its create intent: {0}`n`nNothing was created." -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.'))
+            return $out
+        }
+        $res = Invoke-DhRingStep -State $State -Validated $Validated -Ring $ring1 -Collection $Validated.Collections[1] -RunId $RunId -AuditLogPath $AuditLogPath
+        if (-not $res.Success) {
+            [void](Set-RingRunRingStatus -Run $run -RingIndex 1 -Status Held)
+            $rolledBack = $true
+            try { Save-RingRun -Run $run -Path $path }
+            catch {
+                $rolledBack = $false
+                Add-SuiteWorkItem -State $State -Item ("Ring 1 remains Creating until live reconciliation can confirm no deployment exists: {0}" -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.'))
+            }
+            if ($res.Cancelled) {
+                $out.Cancelled = $true; $out.Title = 'Ring Run Cancelled'; $out.Icon = 'Warn'
+                $out.RowCheck = [string]$res.Error
+                $out.Message = if ($rolledBack) { ("Ring 1: {0}`n`nThe run file was written. The run stays open with every ring held. Use Promote in Open Runs to create ring 1." -f $res.Error) }
+                else { ("Ring 1: {0}`n`nThe run file could not be updated, so ring 1 is still saved as Creating. Refresh Open Runs to reconcile it. Promote does not accept a Creating ring until then." -f $res.Error) }
+                $out.Status = 'Ring run cancelled. Ring 1 was not created.'
+                return $out
+            }
+            $out.RowCheck = ('Failed: {0}' -f $res.Error)
+            $out.Title = 'Ring 1 Failed'; $out.Icon = 'Error'
+            $out.Message = if ($rolledBack) { ("{0}`n`nThe run stays open." -f $res.Error) }
+            else { ("{0}`n`nThe run file could not be updated, so ring 1 is still saved as Creating. Refresh Open Runs after the create recovery wait." -f $res.Error) }
+            return $out
+        }
+        $out.RowCheck = ('Created: {0}' -f $res.DeploymentID)
+        [void](Set-RingRunRingStatus -Run $run -RingIndex 1 -Status Created -DeploymentID (Get-DhRingRecordedId -Result $res) -AssignmentID $res.DeploymentID)
+        try { Save-RingRun -Run $run -Path $path }
+        catch {
+            $out.Title = 'Run File Not Updated'; $out.Icon = 'Warn'
+            $out.Message = ("Ring 1 was created (DeploymentID {0}), but the run file could not be updated: {1}`n`nThe saved run marks ring 1 Creating. Refresh Open Runs to reconcile and adopt the deployment; do not retry it manually." -f $res.DeploymentID, (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.'))
+            return $out
+        }
+        $out.Status = 'Ring 1 created; later rings held.'
+        $out.Title = 'Ring Deployment'
+        $out.Message = ("Ring 1 created (DeploymentID {0}). {1} later ring(s) are held.`n`nUse Promote in Open Runs after you check ring 1." -f $res.DeploymentID, (@($Validated.Rows).Count - 1))
+        if (Test-SuiteWorkCancel -State $State) { $out.Message += "`n`nCancel was selected after the create of ring 1 started, so ring 1 exists." }
+        if (-not $res.AuditLogged) { $out.Message += ("`n`nThe deployment exists, but its audit record failed: {0}" -f $res.AuditError) }
+        $out.Icon = $(if ($res.AuditLogged) { 'Info' } else { 'Warn' })
+        return $out
+    }
+    catch {
+        $out.Title = 'Ring Deployment'; $out.Icon = 'Error'
+        $out.Message = (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'The ring deployment failed. See the log file.')
+        return $out
+    }
+    finally {
+        Exit-RingRunLock -LockPath $lock
+    }
+}
+
+function Get-DhRingPromotePlan {
+    <#
+    .SYNOPSIS
+        The read part of a promote, under the run lock of the caller: reads the run again, the counts of the ring
+        before, and the checks of the ring. Changes nothing on the site and writes no file.
+    .OUTPUTS
+        Refused (Message, Icon) or Run, Ring, Collection, Object, Shift and Warnings.
+    #>
+    param(
+        $State,
+        [Parameter(Mandatory)][string]$RunPath,
+        [Parameter(Mandatory)][int]$RingIndex
+    )
+    Set-DhWorkProgress -State $State -Text ('Checking ring {0}...' -f $RingIndex)
+    # Re-read under the lock: another operator may have promoted or
+    # reconciled this run after the grid was drawn.
+    $run = Read-RingRun -Path $RunPath
+    $check = Test-RingRunPromotable -Run $run -RingIndex $RingIndex
+    if (-not $check.Ok) { return @{ Refused = @{ Message = [string]$check.Reason; Icon = 'Warn' } } }
+    $ring = Get-RingRunRing -Run $run -RingIndex $RingIndex
+
+    if ($RingIndex -gt 1) {
+        $prev = Get-RingRunRing -Run $run -RingIndex ($RingIndex - 1)
+        $prevSummary = Get-RingLiveSummary -Ring $prev -ObjectType $run.Object.Type
+        $t = Test-RingThreshold -Summary $prevSummary -ThresholdPercent $prev.SuccessThresholdPercent
+        if (-not $t.Met) { return @{ Refused = @{ Message = ('{0}: {1}' -f (Get-RingLabel -Ring $prev), $t.Reason); Icon = 'Warn' } } }
+    }
+
+    $pre = Test-RingPreflight -Type $run.Object.Type -ObjectName $run.Object.Name -ProgramName $run.Object.ProgramName `
+        -Rings @($ring) -ExpectedObjectId $run.Object.ID
+    if (-not $pre.Ok) {
+        $why = if ($pre.ObjectMessage) { $pre.ObjectMessage } else { $pre.Rings[0].Message }
+        return @{ Refused = @{ Message = ('{0}: {1}' -f (Get-RingLabel -Ring $ring), $why); Icon = 'Error' } }
+    }
+
+    $now = Get-RingNow -TimeBasedOn ([string]$run.TimeBasedOn)
+    $shift = Get-RingPromoteShift -Ring $ring -Now $now
+    if ($shift -gt 0) { [void](Move-RingRunSchedule -Run $run -FromIndex $RingIndex -Minutes $shift) }
+    $exp = Test-RingExpansion -Rings @($ring) -Now $now
+    if (@($exp.Errors).Count -gt 0) { return @{ Refused = @{ Message = ''; Errors = @($exp.Errors); Icon = 'Error' } } }
+    return @{ Refused = $null; Run = $run; Ring = $ring; Collection = $pre.Rings[0].Collection; Object = $pre.Object; Shift = $shift; Warnings = @($exp.Warnings) }
+}
+
+function Invoke-DhRingPromoteCreate {
+    <#
+    .SYNOPSIS
+        The write part of a confirmed promote, under the run lock of the caller: records the create intent, creates
+        the ring and saves its state. Cancel before the create leaves the ring held.
+    .OUTPUTS
+        Title, Message and Icon of the dialog that the window shows ('' when no dialog is due), Status, Created.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='The window confirms the promote before this function runs.')]
+    param(
+        $State,
+        [Parameter(Mandatory)][hashtable]$Plan,
+        [Parameter(Mandatory)][string]$RunPath,
+        [Parameter(Mandatory)][int]$RingIndex,
+        [Parameter(Mandatory)][string]$AuditLogPath
+    )
+    $run = $Plan.Run
+    $ring = $Plan.Ring
+    $out = @{ Title = ''; Message = ''; Icon = 'Info'; Status = ''; Created = $false; Cancelled = $false }
+    Set-DhWorkResult -State $State -Result $out
+    if (Test-SuiteWorkCancel -State $State) {
+        $out.Cancelled = $true; $out.Title = 'Promote Cancelled'; $out.Message = 'Cancelled. Nothing was created and the run file is unchanged.'; $out.Status = 'Promote cancelled. Nothing was created.'
+        return $out
+    }
+    $validated = @{
+        Type        = [string]$run.Object.Type
+        Name        = [string]$run.Object.Name
+        ProgramName = [string]$run.Object.ProgramName
+        Object      = $Plan.Object
+        Plan        = [PSCustomObject]@{ Name = [string]$run.PlanName; TimeBasedOn = [string]$run.TimeBasedOn }
+    }
+    [void](Set-RingRunRingStatus -Run $run -RingIndex $RingIndex -Status Creating)
+    try { Save-RingRun -Run $run -Path $RunPath }
+    catch {
+        $out.Title = 'Promote Not Started'; $out.Icon = 'Error'
+        $out.Message = ("The run could not record its create intent: {0}`n`nNothing was created." -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.'))
+        return $out
+    }
+    $res = Invoke-DhRingStep -State $State -Validated $validated -Ring $ring -Collection $Plan.Collection -RunId ([string]$run.RunId) -AuditLogPath $AuditLogPath
+    if (-not $res.Success) {
+        [void](Set-RingRunRingStatus -Run $run -RingIndex $RingIndex -Status Held)
+        $rolledBack = $true
+        try { Save-RingRun -Run $run -Path $RunPath }
+        catch {
+            $rolledBack = $false
+            Add-SuiteWorkItem -State $State -Item ("Ring {0} remains Creating until live reconciliation can confirm no deployment exists: {1}" -f $RingIndex, (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.'))
+        }
+        if ($res.Cancelled) {
+            $out.Cancelled = $true; $out.Title = 'Promote Cancelled'; $out.Icon = 'Warn'
+            $out.Message = if ($rolledBack) { ("Ring {0}: {1}`n`nThe ring stays held." -f $RingIndex, $res.Error) }
+            else { ("Ring {0}: {1}`n`nThe run file could not be updated, so the ring is still saved as Creating. Refresh Open Runs to reconcile it before you promote it again." -f $RingIndex, $res.Error) }
+            $out.Status = ('Promote cancelled. Ring {0} was not created.' -f $RingIndex)
+            return $out
+        }
+        $out.Title = 'Promote Failed'; $out.Icon = 'Error'
+        $out.Message = if ($rolledBack) { ("{0}`n`nThe ring stays held." -f $res.Error) }
+        else { ("{0}`n`nThe run file could not be updated, so the ring is still saved as Creating. Refresh Open Runs after the create recovery wait." -f $res.Error) }
+        return $out
+    }
+    $out.Created = $true
+    [void](Set-RingRunRingStatus -Run $run -RingIndex $RingIndex -Status Created -DeploymentID (Get-DhRingRecordedId -Result $res) -AssignmentID $res.DeploymentID)
+    try { Save-RingRun -Run $run -Path $RunPath }
+    catch {
+        $out.Title = 'Run File Not Updated'; $out.Icon = 'Warn'
+        $out.Message = ("Ring {0} was created (DeploymentID {1}), but the run file could not be updated: {2}`n`nThe saved run marks this ring Creating. Refresh Open Runs to reconcile and adopt the deployment; do not retry it manually." -f $RingIndex, $res.DeploymentID, (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.'))
+        return $out
+    }
+    $out.Status = ('Ring {0} created.' -f $RingIndex)
+    Add-SuiteWorkItem -State $State -Item ('Promote: ring {0} of {1} created.' -f $RingIndex, (Split-Path -Path $RunPath -Leaf))
+    if (Test-SuiteWorkCancel -State $State) {
+        $out.Title = 'Promote'; $out.Message = ('Cancel was selected after the create of ring {0} started, so the ring exists.' -f $RingIndex)
+    }
+    if (-not $res.AuditLogged) {
+        $auditMessage = ("Ring {0} exists, but its audit record failed: {1}" -f $RingIndex, $res.AuditError)
+        Add-SuiteWorkItem -State $State -Item $auditMessage
+        $out.Status = 'Ring created; audit write failed.'
+        $out.Title = 'Audit Log Write Failed'; $out.Message = $auditMessage; $out.Icon = 'Warn'
+    }
+    return $out
+}
+
+function Get-DhRingRunState {
+    <#
+    .SYNOPSIS
+        Reads every run file of a folder. -Live reads counts from the site, reconciles deleted deployments, and
+        closes finished runs. Cancel stops before the next run file; the other runs are then read without the site.
+    .OUTPUTS
+        One entry per run that stays in the list: Name, FullName, Run ($null when unreadable), Note, Summaries,
+        RecoveryNotes, Live.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Writes only run-state files of this tool; the site is read, not changed.')]
+    param(
+        $State,
+        [Parameter(Mandatory)][string]$RunFolder,
+        [switch]$Closed,
+        [switch]$Live
+    )
+    $entries = New-Object System.Collections.Generic.List[object]
+    Set-DhWorkResult -State $State -Result $entries
+    $files = @(Get-RingRunFile -Path $RunFolder -Closed:$Closed)
+    $skipped = 0
+    $n = 0
+    foreach ($f in $files) {
+        $n++
+        $run = $null
+        $runNote = ''
+        $summaries = @{}
+        $recoveryNotes = @{}
+        $rec = $null
+        $readLive = [bool]$Live
+        if ($readLive -and (Test-SuiteWorkCancel -State $State)) { $readLive = $false; $skipped++ }
+        if ($readLive) {
+            Set-DhWorkProgress -State $State -Text ('Reading run {0} of {1} from the site...' -f $n, $files.Count)
+            $lock = $null
+            try {
+                $lock = Enter-RingRunLock -Path $f.FullName
+                $run = Read-RingRun -Path $f.FullName
+                foreach ($r in @($run.Rings | Where-Object { $_.Status -eq 'Created' })) {
+                    $summaries[[int]$r.Index] = Get-RingLiveSummary -Ring $r -ObjectType $run.Object.Type
+                }
+                $creatingCandidates = @{}
+                foreach ($r in @($run.Rings | Where-Object { $_.Status -eq 'Creating' })) {
+                    $pre = Test-RingPreflight -Type $run.Object.Type -ObjectName $run.Object.Name -ProgramName $run.Object.ProgramName `
+                        -Rings @($r) -ExpectedObjectId $run.Object.ID -SkipContentCheck
+                    $ringCheck = $pre.Rings[0]
+                    $checkFailed = -not $ringCheck.Collection -or -not $ringCheck.CollectionSafe -or
+                        -not [string]::IsNullOrWhiteSpace([string]$pre.ObjectMessage) -or
+                        -not [string]::IsNullOrWhiteSpace([string]$ringCheck.DuplicateCheckError)
+                    $creatingCandidates[[int]$r.Index] = @{
+                        CheckFailed = $checkFailed
+                        Error = if ($checkFailed) {
+                            if ($pre.ObjectMessage) { [string]$pre.ObjectMessage }
+                            elseif (-not $ringCheck.Collection) { [string]$ringCheck.Message }
+                            elseif (-not $ringCheck.CollectionSafe) { [string]$ringCheck.Message }
+                            else { [string]$ringCheck.DuplicateCheckError }
+                        } else { '' }
+                        Deployments = @($ringCheck.ExistingDeployments)
+                    }
+                }
+                $rec = Update-RingRunReconcile -Run $run -Summaries $summaries -CreatingCandidates $creatingCandidates
+                $recoveryNotes = $rec.RecoveryNotes
+                foreach ($i in $rec.Recovered) { Add-SuiteWorkItem -State $State -Item ('Reconcile: {0} ring {1} deployment adopted into the run.' -f $f.Name, $i) }
+                foreach ($i in $rec.Reset)     { Add-SuiteWorkItem -State $State -Item ('Reconcile: {0} ring {1} had no matching deployment and returned to Held.' -f $f.Name, $i) }
+                foreach ($i in $rec.Removed)   { Add-SuiteWorkItem -State $State -Item ('Reconcile: {0} ring {1} deployment is gone from the site; marked Removed.' -f $f.Name, $i) }
+                foreach ($i in $rec.Corrected) { Add-SuiteWorkItem -State $State -Item ('Reconcile: {0} ring {1} deployment ID corrected.' -f $f.Name, $i) }
+                foreach ($i in $rec.Recovered) {
+                    $recoveredRing = Get-RingRunRing -Run $run -RingIndex ([int]$i)
+                    $summaries[[int]$i] = Get-RingLiveSummary -Ring $recoveredRing -ObjectType $run.Object.Type
+                }
+                if ($rec.Changed) { Save-RingRun -Run $run -Path $f.FullName }
+                if ($rec.Finished) {
+                    $dest = Close-RingRun -Run $run -Path $f.FullName
+                    Add-SuiteWorkItem -State $State -Item ('Reconcile: run finished and moved to {0}.' -f $dest)
+                    continue
+                }
+            }
+            catch {
+                $runNote = (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'The run state could not be saved. See the log file.')
+                if ($rec) {
+                    foreach ($i in $rec.Recovered) {
+                        $recoveryNotes[[int]$i] = ("A matching deployment was found, but the recovered run state could not be saved: {0}" -f $runNote)
+                    }
+                    foreach ($i in $rec.Reset) {
+                        $recoveryNotes[[int]$i] = ("No matching deployment was found, but the reset to Held could not be saved: {0}" -f $runNote)
+                    }
+                }
+                try { $run = Read-RingRun -Path $f.FullName } catch { $run = $null }
+            }
+            finally {
+                Exit-RingRunLock -LockPath $lock
+            }
+        }
+        else {
+            try { $run = Read-RingRun -Path $f.FullName } catch { $runNote = (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'The run file could not be read. See the log file.') }
+        }
+        $entries.Add([PSCustomObject]@{ Name = $f.Name; FullName = $f.FullName; Run = $run; Note = $runNote; Summaries = $summaries; RecoveryNotes = $recoveryNotes; Live = $readLive })
+    }
+    if ($skipped -gt 0) { Add-SuiteWorkItem -State $State -Item ('Refresh cancelled: {0} run(s) were not reconciled with the site.' -f $skipped) }
+    return , $entries.ToArray()
+}
+
+function Invoke-DhRolloutCheck {
+    <#
+    .SYNOPSIS
+        Checks the items of a rollout plan against the site, one item at a time. Changes nothing on the site.
+    #>
+    param(
+        $State,
+        [Parameter(Mandatory)][array]$Items,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Settings
+    )
+    $cache = @{}
+    $okAll = $true
+    $testOk = $true
+    $n = 0
+    foreach ($it in $Items) {
+        if (Test-SuiteWorkCancel -State $State) { throw (New-Object System.OperationCanceledException('The check was cancelled.')) }
+        $n++
+        Set-DhWorkProgress -State $State -Text ('Checking item {0} of {1}...' -f $n, $Items.Count)
+        $r = Test-RolloutPlanOnSite -Items @($it) -Settings $Settings -Cache $cache
+        if (-not $r.Ok) { $okAll = $false; if ($it.Stage -eq 'Test') { $testOk = $false } }
+    }
+    $out = @{ Ok = $okAll; TestOk = $testOk }
+    Set-DhWorkResult -State $State -Result $out
+    return $out
+}
+
+function Update-RolloutItemResult {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Updates a plan item in memory.')]
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][hashtable]$Result, [switch]$DryRun)
+    if ($Result.CollectionId) { $Item.CollectionId = [string]$Result.CollectionId }
+    if ($DryRun) { $Item.Message = [string]$Result.Error; return }
+    if ($Result.Success) {
+        $Item.Status = 'Done'
+        $Item.DeploymentId = [string]$Result.DeploymentId
+        $Item.Exists = $true
+        $Item.Message = $(if ($Result.Created) { ('Collection {0} created; deployment {1}.' -f $Item.CollectionId, $Item.DeploymentId) } else { ('Deployment {0} created.' -f $Item.DeploymentId) })
+        if ($Result.Error) { $Item.Message += ' ' + $Result.Error }
+    }
+    else {
+        $Item.Status = 'Failed'
+        $Item.Message = [string]$Result.Error
+        if ($Result.Created) { $Item.Exists = $true }
+    }
+}
+
+function Invoke-DhRolloutStage {
+    <#
+    .SYNOPSIS
+        Runs the items of a stage in order and saves the run file after each one. A failed item stops the stage.
+        Cancel stops before the next item: an item that started (its collection and its deployment) finishes, so no
+        item is left half done. The items that did not run keep their status.
+    .OUTPUTS
+        Done, Total, Cancelled, NotRun (item indexes), Current (the item that was in work when the work ended
+        without a result), RunFileFailed.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='The window confirms the run plan before this function runs.')]
+    param(
+        $State,
+        [Parameter(Mandatory)][array]$Items,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Settings,
+        [Parameter(Mandatory)]$Schedule,
+        [Parameter(Mandatory)][string]$RunId,
+        [Parameter(Mandatory)][string]$AuditLogPath,
+        [Parameter(Mandatory)][string]$RunFolder,
+        [bool]$DryRun,
+        $Run
+    )
+    $out = @{ Done = 0; Total = $Items.Count; Cancelled = $false; NotRun = @(); Current = 0; RunFileFailed = $false }
+    Set-DhWorkResult -State $State -Result $out
+    for ($i = 0; $i -lt $Items.Count; $i++) {
+        $it = $Items[$i]
+        if (Test-SuiteWorkCancel -State $State) {
+            $out.Cancelled = $true
+            $out.NotRun = @($Items | Select-Object -Skip $i | ForEach-Object { [int]$_.Index })
+            break
+        }
+        Set-DhWorkProgress -State $State -Text ('Running item {0}: {1}. Cancel stops after this item.' -f $it.Index, $it.CollectionName)
+        $out.Current = [int]$it.Index
+        $res = Invoke-RolloutItem -Item $it -Settings $Settings -Schedule $Schedule -RunId $RunId -AuditLogPath $AuditLogPath -DryRun:$DryRun
+        Update-RolloutItemResult -Item $it -Result $res -DryRun:$DryRun
+        $out.Current = 0
+        if (-not $DryRun -and $Run) {
+            try { [void](Save-RolloutRun -Folder $RunFolder -Run $Run) }
+            catch { $out.RunFileFailed = $true; Add-SuiteWorkItem -State $State -Item 'The run file could not be written.' }
+        }
+        if ($res.Success) {
+            $out.Done++
+            Add-SuiteWorkItem -State $State -Item ('Item {0} {1}: {2}' -f $it.Index, $(if ($DryRun) { 'dry run' } else { 'done' }), $(if ($it.Message) { $it.Message } else { $it.CollectionName }))
+        }
+        else {
+            Add-SuiteWorkItem -State $State -Item ('Item {0} failed: {1}' -f $it.Index, $res.Error)
+            break
+        }
+        if ($out.RunFileFailed) {
+            # The next item would create objects that the run file cannot record. Stop here and name what did not run.
+            $out.NotRun = @($Items | Select-Object -Skip ($i + 1) | ForEach-Object { [int]$_.Index })
+            if ($out.NotRun.Count -gt 0) {
+                Add-SuiteWorkItem -State $State -Item ('The stage stopped because the run file cannot be written. Item(s) {0} did not run. Fix the run folder, then run the step again.' -f ($out.NotRun -join ', '))
+            }
+            break
+        }
+    }
+    return $out
+}
+
+function Get-DhRolloutSoftwareName {
+    <#
+    .SYNOPSIS
+        Reads the software name suggestion of each application. Changes nothing. Cancel stops before the next one.
+    #>
+    param($State, [Parameter(Mandatory)][string[]]$Application)
+    $out = @{}
+    foreach ($name in $Application) {
+        if (Test-SuiteWorkCancel -State $State) { break }
+        Set-DhWorkProgress -State $State -Text ('Looking up {0}...' -f $name)
+        $code = Get-RolloutApplicationProductCode -ApplicationName $name
+        $out[$name] = Get-RolloutSoftwareNameSuggestion -ApplicationName $name -ProductCode $code
+    }
+    Set-DhWorkResult -State $State -Result $out
+    return $out
+}

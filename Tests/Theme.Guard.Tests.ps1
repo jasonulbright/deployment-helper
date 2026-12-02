@@ -732,9 +732,8 @@ Describe 'No raw exception text in the UI (f)' {
     }
 
     It 'keeps the raw detail in ErrorDetail, and only the audit record reads it' {
-        $shellLines = @(Get-Content -LiteralPath $script:ShellPath | Where-Object { $_ -match 'ErrorDetail' })
-        $shellLines.Count | Should -BeGreaterOrEqual 4
-        foreach ($l in $shellLines) { $l | Should -Match '^\s*Result\s*=' }
+        # The window builds no audit record: the module does, in the background (Q-143).
+        @(Get-Content -LiteralPath $script:ShellPath | Where-Object { $_ -match 'ErrorDetail' }).Count | Should -Be 0
         $moduleLines = @(Get-Content -LiteralPath $script:ModulePath | Where-Object { $_ -match 'ErrorDetail' -and $_ -notmatch 'function Get-ErrorDetailText|ErrorDetail \(|a result carries it in ErrorDetail' })
         $moduleLines.Count | Should -BeGreaterOrEqual 5
         foreach ($l in $moduleLines) { $l | Should -Match 'ErrorDetail\s*=\s*\(Get-ErrorDetailText -ErrorRecord \$_\)|^\s*Result\s*=' }

@@ -83,6 +83,17 @@ If the content check fails, select **Select DP Groups...** and check the groups.
 
 This guide opened the dialog and selected **Cancel**. It did not create a deployment. The result of **OK** was not checked.
 
+## Progress dialog and Cancel
+
+Each action that uses the site shows a progress dialog with **Cancel**. The window stays responsive. This applies to connect, **Validate**, **Deploy**, **Distribute Content**, the ring actions, the update rollout and the reads after **Browse...**.
+
+- For an action that only reads, **Cancel** closes the dialog at once.
+- For an action that changes the site, the step that runs finishes first. No further step starts. A message then says what was created and what was not created.
+- **Open Runs** reads the site and can also update the run files on this computer, when it finds that a deployment was deleted. **Cancel** therefore lets the run that is in work finish, and the dialog does not close at once.
+- If you select **Cancel** after the create call started, the deployment can exist. The tool reports its ID when the call returned one. Delete the deployment in the console if you do not want it.
+- If the create call fails or returns no ID after it started, the deployment can still exist. Check the collection in the Configuration Manager console before you try again.
+- You cannot close the window while an action runs.
+
 ## Options and settings of this page
 
 | Control | Effect |
