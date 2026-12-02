@@ -1211,6 +1211,7 @@ function Start-SuiteSiteWatch {
 # let a consumer show the source and the age of the data and refuse a file that it does not know.
 
 $script:SuiteHandoffForbiddenNames = 'token|secret|password|apikey|credential|webhook'
+$script:SuiteHandoffTooDeep = '(nesting deeper than 12 levels)'
 
 function Get-SuiteHandoffPath {
     <#
@@ -1229,18 +1230,21 @@ function Get-SuiteHandoffPath {
         [string]$DataRoot
     )
     if (-not (Test-SuiteSitePathSegment -Value $Kind)) { throw "Invalid handoff kind: '$Kind'." }
+    # con.json, nul.json and the like are Windows device names, not files.
+    if ($Kind -match '^(con|prn|aux|nul|com[0-9]|lpt[0-9])$') { throw "Invalid handoff kind: '$Kind'." }
     $args2 = @{ SiteCode = $SiteCode; Area = 'handoff' }
     if ($DataRoot) { $args2['DataRoot'] = $DataRoot }
-    return (Join-Path (Get-SuiteSiteFolder @args2) ($Kind + '.json'))
+    # One native full path: a relative or PSDrive DataRoot resolves the same way for the PowerShell cmdlets and for System.IO.
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path (Get-SuiteSiteFolder @args2) ($Kind + '.json')))
 }
 
 function Find-SuiteHandoffForbiddenName {
-    # Returns the first property name in a parsed JSON tree that names a secret, else $null. A tree that is deeper than
-    # 12 levels cannot be checked, so the walk throws and the writer refuses the text (it fails closed).
+    # Returns the first property name in a parsed JSON tree that names a secret, else $null. A subtree that nests deeper
+    # than 12 levels is not scanned, so it returns SuiteHandoffTooDeep: the caller refuses the text.
     param($Node, [int]$Depth = 0)
     if ($null -eq $Node) { return $null }
-    if ($Depth -gt 12) { throw 'The handoff text is nested more than 12 levels deep, so it cannot be checked for secrets.' }
     if ($Node -is [string] -or $Node -is [ValueType]) { return $null }
+    if ($Depth -gt 12) { return $script:SuiteHandoffTooDeep }
     if ($Node -is [System.Collections.IEnumerable]) {
         foreach ($item in $Node) {
             $hit = Find-SuiteHandoffForbiddenName -Node $item -Depth ($Depth + 1)
@@ -1257,10 +1261,10 @@ function Find-SuiteHandoffForbiddenName {
 }
 
 function Test-SuiteJsonRootObject {
-    # True when the JSON text starts with an object. PowerShell 7 returns the one element of a one-element array, so the
-    # parsed value cannot tell [ { ... } ] from { ... }: the text is checked before the parse.
+    # True when the JSON text starts with an object. ConvertFrom-Json on PowerShell 7 turns a one-element array into its
+    # element, so the shape of the root is read from the text before the parse result is used.
     param([AllowEmptyString()][string]$Text)
-    return ($Text.TrimStart([char]0xFEFF, ' ', "`t", "`r", "`n").StartsWith('{'))
+    return $Text.TrimStart([char]0xFEFF, ' ', "`t", "`r", "`n").StartsWith('{', [StringComparison]::Ordinal)
 }
 
 function Write-SuiteHandoff {
@@ -1285,13 +1289,10 @@ function Write-SuiteHandoff {
     try {
         $path = Get-SuiteHandoffPath -SiteCode $SiteCode -Kind $Kind -DataRoot $DataRoot
         $result.Path = $path
-        # One native path for the directory, the temp file and the swap: .NET resolves a relative path against the process
-        # directory, a PowerShell cmdlet against the location of the runspace.
-        $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
-        if (-not (Test-SuiteJsonRootObject -Text $Json)) { $result.Message = 'The handoff text is not a JSON object.'; return $result }
         $parsed = $Json | ConvertFrom-Json -ErrorAction Stop
-        if ($null -eq $parsed -or $parsed -is [System.Array] -or $parsed -is [string] -or $parsed -is [ValueType]) { $result.Message = 'The handoff text is not a JSON object.'; return $result }
+        if ($null -eq $parsed -or $parsed -is [System.Array] -or $parsed -is [string] -or $parsed -is [ValueType] -or -not (Test-SuiteJsonRootObject -Text $Json)) { $result.Message = 'The handoff text is not a JSON object.'; return $result }
         $bad = Find-SuiteHandoffForbiddenName -Node $parsed
+        if ($bad -eq $script:SuiteHandoffTooDeep) { $result.Message = 'The handoff text nests deeper than 12 levels, so it cannot be checked for secrets. Nothing was written.'; return $result }
         if ($bad) { $result.Message = "The handoff text has the property '$bad', which may hold a secret. Nothing was written."; return $result }
         $dir = Split-Path -Path $path -Parent
         if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop) }
@@ -1418,24 +1419,30 @@ function Read-SuiteHandoff {
         Kind = ''; SchemaVersion = 0; ProducerName = ''; ProducerVersion = ''; SiteCode = ''
         CreatedUtc = $null; Age = $null; AgeText = ''; IsStale = $false; SiteMismatch = $false; Data = $null
     }
-    # One native path for the existence check and the read (a relative path differs between the runspace location and the process directory).
-    $fullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    # One native full path for the check and the read: Test-Path uses the location of the runspace, System.IO the one of the process.
+    $fullPath = $Path
+    try { $fullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) } catch { $null = $_ }
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { $r.Message = ('The file {0} does not exist.' -f $r.FileName); return $r }
     try { $raw = [IO.File]::ReadAllText($fullPath, [Text.Encoding]::UTF8) }
     catch { $r.Status = 'Unreadable'; $r.Message = ('The file {0} could not be read.' -f $r.FileName); return $r }
-    if (-not (Test-SuiteJsonRootObject -Text $raw)) { $r.Status = 'Malformed'; $r.Message = ('The file {0} is not a JSON object.' -f $r.FileName); return $r }
     try { $data = ConvertFrom-SuiteHandoffJson -Text $raw }
     catch { $r.Status = 'Malformed'; $r.Message = ('The file {0} is not valid JSON.' -f $r.FileName); return $r }
-    if ($null -eq $data -or $data -is [System.Array] -or $data -is [string] -or $data -is [ValueType]) {
+    if ($null -eq $data -or $data -is [System.Array] -or $data -is [string] -or $data -is [ValueType] -or -not (Test-SuiteJsonRootObject -Text $raw)) {
         $r.Status = 'Malformed'; $r.Message = ('The file {0} is not a JSON object.' -f $r.FileName); return $r
     }
     $kind = ''
     foreach ($n in 'kind', 'Format') { $p = $data.PSObject.Properties[$n]; if ($p -and $p.Value) { $kind = [string]$p.Value; break } }
     $r.Kind = $kind
     $ver = 0
+    $verShown = $null
     foreach ($n in 'schemaVersion', 'SchemaVersion') {
         $p = $data.PSObject.Properties[$n]
-        if ($p -and $null -ne $p.Value) { [void][int]::TryParse(([string]$p.Value), [ref]$ver); break }
+        if ($p -and $null -ne $p.Value) {
+            $verText = ([string]$p.Value).Trim()
+            # A whole number above Int32 is a newer schema, not a missing one.
+            if (-not [int]::TryParse($verText, [ref]$ver) -and $verText -match '^[0-9]+$') { $ver = [int]::MaxValue; $verShown = $verText }
+            break
+        }
     }
     $r.SchemaVersion = $ver
     $prod = $null
@@ -1457,7 +1464,7 @@ function Read-SuiteHandoff {
     }
     if ($ver -gt $KnownSchemaVersion) {
         $r.Status = 'TooNew'
-        $r.Message = ('The file {0} has schema version {1}. This tool knows version {2}. Update this tool to read it.' -f $r.FileName, $ver, $KnownSchemaVersion)
+        $r.Message = ('The file {0} has schema version {1}. This tool knows version {2}. Update this tool to read it.' -f $r.FileName, $(if ($verShown) { $verShown } else { $ver }), $KnownSchemaVersion)
         return $r
     }
     if ($ver -lt 1) {
@@ -1468,7 +1475,8 @@ function Read-SuiteHandoff {
     $created = $null
     foreach ($n in 'createdUtc', 'CreatedUtc') {
         $p = $data.PSObject.Properties[$n]
-        if ($p -and $p.Value) { $created = ConvertFrom-SuiteUtcText -Value $p.Value; break }
+        # Only a text or a date counts: an array would otherwise be cast to its element text.
+        if ($p -and $p.Value) { if ($p.Value -is [string] -or $p.Value -is [datetime]) { $created = ConvertFrom-SuiteUtcText -Value $p.Value }; break }
     }
     if ($null -eq $created) {
         $r.Status = 'NoDate'
@@ -2638,11 +2646,20 @@ function Stop-SuiteBgWork {
     if ($Timer) { try { $Timer.Stop() } catch { $null = $_ } }
     $yard = @($Graveyard)
     if ($PowerShell) {
-        try { [void]$PowerShell.BeginStop($null, $null) } catch { $null = $_ }
-        $yard += ,$PowerShell
+        $never = $false
+        try { $never = ([string]$PowerShell.InvocationStateInfo.State -eq 'NotStarted') } catch { $null = $_ }
+        if ($never) {
+            # A pipeline that never began has nothing to stop: it is disposed at once and never parked.
+            try { $PowerShell.Dispose() } catch { $null = $_ }
+        }
+        else {
+            try { [void]$PowerShell.BeginStop($null, $null) } catch { $null = $_ }
+            $yard += ,$PowerShell
+        }
     }
     $kept = @($yard | Where-Object {
-        if ($_.InvocationStateInfo.State -in @('Stopped', 'Completed', 'Failed')) {
+        # NotStarted: a pipeline that never began can be disposed at once.
+        if ($_.InvocationStateInfo.State -in @('Stopped', 'Completed', 'Failed', 'NotStarted')) {
             try { $_.Dispose() } catch { $null = $_ }
             $false
         }
@@ -2662,8 +2679,10 @@ function Close-SuiteBgRunspace {
         ReuseThread runspace, which only Close() and Dispose() end. In PowerShell 7 that foreground thread keeps the
         process alive after the script ends, and a later runspace pool timer (15 minutes) can then crash it.
 
-        When the function returns, the runspace no longer reports Opened, so a caller that reuses an Opened runspace
-        does not take it. Close() leaves that state before it waits for a pipeline. The wait for it ends after 2 seconds.
+        The function waits at most 2 seconds for the runspace to leave Opened. Close() leaves that state before it waits for
+        a pipeline, so the function returns with a state other than Opened and a caller that reuses an Opened runspace
+        does not take it. When the thread pool starts the close later than 2 seconds, the function returns while the state
+        is still Opened.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Tears down ephemeral runspace plumbing.')]
     param($Runspace)
@@ -2881,7 +2900,6 @@ function Start-SuiteBgWork {
         [int]$IntervalMs = 100,
         [int]$MaxItemsPerTick = 4,
         [string]$InitialProgress = '',
-        [switch]$CaptureErrorStream,
         [switch]$NoTimer
     )
     $state = [hashtable]::Synchronized(@{
@@ -2891,6 +2909,7 @@ function Start-SuiteBgWork {
             Cancel   = $false
             Done     = $false
             Error    = $null
+            Gate     = New-Object object
             Total    = 0
             Loaded   = 0
         })
@@ -2904,7 +2923,7 @@ function Start-SuiteBgWork {
         }).AddArgument($state).AddArgument($ScriptBlock.ToString()).AddArgument($ArgumentList)
     $handle = [pscustomobject]@{
         State = $state; PowerShell = $ps; Async = $null; Timer = $null; OnItem = $OnItem; OnDone = $OnDone
-        MaxItemsPerTick = $MaxItemsPerTick; Finished = $false; Discarded = $false; CaptureErrorStream = [bool]$CaptureErrorStream
+        MaxItemsPerTick = $MaxItemsPerTick; Finished = $false; Discarded = $false
     }
     $handle.Async = $ps.BeginInvoke()
     if (-not $NoTimer) {
@@ -2933,19 +2952,20 @@ function Receive-SuiteBgWork {
         $count++
         if ($Handle.OnItem) { try { & $Handle.OnItem $item $state } catch { Write-Log ("Background work item failed: {0}" -f $_.Exception.Message) -Level WARN } }
     }
+    if ($Handle.Discarded) { return $true }
     if ($state['Done'] -and $state['Queue'].Count -eq 0) {
         $Handle.Finished = $true
         if ($Handle.Timer) { try { $Handle.Timer.Stop() } catch { $null = $_ } }
         try { [void]$Handle.PowerShell.EndInvoke($Handle.Async) } catch { $null = $_ }
-        # An error record that the worker wrote and did not throw: keep it when no other error was recorded, so that a
-        # partial result is not read as a clean one. The result that was set before it stays.
+        # A non-terminating error (Write-Error, or a cmdlet under -ErrorAction Continue) does not reach the catch of the
+        # worker and does not stop it. The worker policy is not changed: the work runs on, and the first error and the
+        # count are kept here, so that the caller can report them with the result that was set before.
         try {
-            if ($Handle.CaptureErrorStream -and -not $state['Error'] -and $Handle.PowerShell.Streams.Error.Count -gt 0) {
-                $first = $Handle.PowerShell.Streams.Error[0]
-                $state['Error'] = [string]$first.Exception.Message
-                if (-not $state['ErrorRecord']) { $state['ErrorRecord'] = $first }
-            }
-        } catch { $null = $_ }
+            $streamed = @($Handle.PowerShell.Streams.Error)
+            $state['StreamErrorCount'] = $streamed.Count
+            if ($streamed.Count -gt 0) { $state['StreamError'] = $streamed[0] }
+        }
+        catch { $null = $_ }
         try { $Handle.PowerShell.Dispose() } catch { $null = $_ }
         if ($Handle.OnDone) { try { & $Handle.OnDone $state } catch { Write-Log ("Background work completion failed: {0}" -f $_.Exception.Message) -Level WARN } }
         return $true
@@ -2957,46 +2977,8 @@ function Receive-SuiteBgWork {
 # Write actions off the UI thread: one modal progress dialog with Cancel
 # =============================================================================
 $script:SuiteUiWorkContext = $null
-$script:SuiteBgReapList = New-Object System.Collections.ArrayList
-$script:SuiteBgReapTimer = $null
-
-function Invoke-SuiteBgReap {
-    # Disposes the abandoned pipelines that have stopped. Never waits: a pipeline that still stops stays in the list.
-    param()
-    foreach ($ps in @($script:SuiteBgReapList)) {
-        $state = $null
-        try { $state = [string]$ps.InvocationStateInfo.State } catch { $state = 'Failed' }
-        if ($state -in @('Stopped', 'Completed', 'Failed', 'NotStarted')) {
-            try { $ps.Dispose() } catch { $null = $_ }
-            $script:SuiteBgReapList.Remove($ps)
-        }
-    }
-    if ($script:SuiteBgReapList.Count -eq 0 -and $script:SuiteBgReapTimer) {
-        try { $script:SuiteBgReapTimer.Stop() } catch { $null = $_ }
-        $script:SuiteBgReapTimer = $null
-    }
-}
-
-function Add-SuiteBgReap {
-    # Stops a pipeline that nobody polls any more (BeginStop, no wait) and keeps it until it has stopped, then disposes
-    # it. A timer on the UI thread checks every second; the check never waits for the provider.
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Tears down ephemeral runspace plumbing.')]
-    param($PowerShell)
-    if (-not $PowerShell) { return }
-    try { [void]$PowerShell.BeginStop($null, $null) } catch { $null = $_ }
-    [void]$script:SuiteBgReapList.Add($PowerShell)
-    Invoke-SuiteBgReap
-    if ($script:SuiteBgReapList.Count -gt 0 -and -not $script:SuiteBgReapTimer) {
-        try {
-            $timer = New-Object System.Windows.Threading.DispatcherTimer
-            $timer.Interval = [TimeSpan]::FromSeconds(1)
-            $timer.Add_Tick({ Invoke-SuiteBgReap })
-            $script:SuiteBgReapTimer = $timer
-            $timer.Start()
-        }
-        catch { $script:SuiteBgReapTimer = $null }
-    }
-}
+# Pipelines of abandoned read-only work: disposed on a later call, after they reach a terminal state (Stop-SuiteBgWork).
+$script:SuiteUiWorkYard = @()
 
 function Add-SuiteWorkItem {
     <#
@@ -3025,33 +3007,46 @@ function Get-SuiteUiWorkScript {
     # connection record exist per runspace), then runs the work of the caller.
     return {
         param($State, $SiteCode, $SMSProvider, $WorkText, $WorkArguments)
-        # The worker policy: an error that a cmdlet writes without throwing ends the work and is reported, as it did when
-        # the script of the window ran the call itself under Stop. A call that must go on says -ErrorAction.
-        $ErrorActionPreference = 'Stop'
+        # The error preference of the worker is not changed. A cmdlet that writes an error without throwing does not stop
+        # the work: Receive-SuiteBgWork keeps the error and Invoke-SuiteUiWork reports it with the partial result.
+        $gate = $State['Gate']
+        if (-not $gate) { $gate = New-Object object }
         try {
             # A Cancel that came before the worker started needs no connection to the site.
             if ($State['Cancel']) { throw (New-Object System.OperationCanceledException('Cancelled before the connection.')) }
-            if ($SiteCode -and $SMSProvider) {
+            # A blank provider is allowed: Connect-CMSite resolves it (SUITE_CM_PROVIDER or the drive). Providers are compared only when one is given.
+            if ($SiteCode) {
                 $info = Get-CMConnectionInfo
-                if ($info -and ($info.SiteCode -ne $SiteCode -or $info.SMSProvider -ne $SMSProvider)) { Disconnect-CMSite }
-                $needConnect = -not (Test-CMConnection)
-                if (-not $needConnect) {
-                    # An earlier action can leave the connection record and the drive, and the location on a file system drive.
-                    $here = Get-Location
-                    if ($here.Provider.Name -ne 'CMSite' -or $here.Drive.Name -ne $SiteCode) { $needConnect = $true }
-                }
-                if ($needConnect) {
+                if ($info -and ($info.SiteCode -ne $SiteCode -or ($SMSProvider -and $info.SMSProvider -ne $SMSProvider))) { Disconnect-CMSite }
+                # A worker of an earlier call can have left the site drive: a cached connection is reused only on that drive.
+                $here = Get-Location
+                $onSiteDrive = [bool]($here -and $here.Drive -and $here.Drive.Name -eq $SiteCode)
+                if (-not (Test-CMConnection) -or -not $onSiteDrive) {
                     $step = $State['Progress']
                     $State['Progress'] = "Connecting to site $SiteCode..."
-                    # Nothing has changed on the site during the connection: a Cancel in this phase drops the work at once.
-                    $State['Connecting'] = $true
+                    # Nothing has changed on the site during the connection, so a Cancel in this phase drops the work at
+                    # once (Request-SuiteUiWorkCancel). The phase flag and the Cancel flag are read under one lock, so that
+                    # Cancel and the end of the connection cannot both win: when the UI thread has decided to drop the
+                    # work (Dropped), the worker never goes on to the work, and when the connection has ended, the UI
+                    # thread sees no phase and takes the write branch.
+                    [System.Threading.Monitor]::Enter($gate)
+                    try {
+                        if ($State['Cancel']) { throw (New-Object System.OperationCanceledException('Cancelled before the connection.')) }
+                        $State['Connecting'] = $true
+                    }
+                    finally { [System.Threading.Monitor]::Exit($gate) }
                     try {
                         if (-not (Connect-CMSite -SiteCode $SiteCode -SMSProvider $SMSProvider)) {
                             $State['ConnectFailed'] = $true
                             throw "Could not connect to site $SiteCode (provider $SMSProvider)."
                         }
                     }
-                    finally { $State['Connecting'] = $false }
+                    finally {
+                        [System.Threading.Monitor]::Enter($gate)
+                        try { $State['Connecting'] = $false }
+                        finally { [System.Threading.Monitor]::Exit($gate) }
+                    }
+                    if ($State['Dropped']) { throw (New-Object System.OperationCanceledException('Dropped during the connection.')) }
                     $State['Progress'] = $step
                 }
             }
@@ -3085,15 +3080,26 @@ function Request-SuiteUiWorkCancel {
     if (-not $ctx -or $ctx.Finished) { return }
     $ctx.CancelRequested = $true
     try { $ctx.Handle.State['Cancel'] = $true } catch { $null = $_ }
-    $connecting = $false
-    try { $connecting = [bool]$ctx.Handle.State['Connecting'] } catch { $null = $_ }
-    if ($ctx.ReadOnly -or $connecting) {
+    # The phase is read under the lock of the worker. When it is Connecting, Dropped is set in the same lock, so the
+    # worker cannot go on to the work after the connection, whatever BeginStop does later.
+    $drop = [bool]$ctx.ReadOnly
+    if (-not $drop) {
+        $gate = $null
+        try { $gate = $ctx.Handle.State['Gate'] } catch { $null = $_ }
+        if ($gate) {
+            [System.Threading.Monitor]::Enter($gate)
+            try {
+                if ($ctx.Handle.State['Connecting']) { $ctx.Handle.State['Dropped'] = $true; $drop = $true }
+            }
+            finally { [System.Threading.Monitor]::Exit($gate) }
+        }
+    }
+    if ($drop) {
         $ctx.Abandoned = $true
         $ctx.NoSiteChange = $true
         $ctx.Finished = $true
-        $ctx.Handle.Discarded = $true
-        if ($ctx.Handle.Timer) { $ctx.Handle.Timer.Stop() }
-        Add-SuiteBgReap -PowerShell $ctx.Handle.PowerShell
+        # Stops the timer, sets Discarded and begins the stop without waiting. The pipeline is disposed on a later call.
+        $script:SuiteUiWorkYard = @(Stop-SuiteBgWork -Handle $ctx.Handle -Discard -Graveyard $script:SuiteUiWorkYard)
         # The stopping pipeline can still hold the runspace, so the runspace is closed. The caller makes a new one.
         Close-SuiteBgRunspace -Runspace $ctx.Runspace
         if (-not $FromClosing) { $ctx.Dialog.Close() }
@@ -3103,6 +3109,17 @@ function Request-SuiteUiWorkCancel {
         $ctx.Note.Text = 'Cancel requested. The step that runs now finishes first. No further step starts.'
         $ctx.Note.Visibility = [System.Windows.Visibility]::Visible
     }
+}
+
+function Get-SuiteStreamErrorText {
+    # The text of an error that the work wrote without throwing. It is never empty: an error with an empty message
+    # falls back to the text of the record, then to a fixed text, so that `if ($result.Error)` stays true.
+    param($ErrorRecord)
+    $text = ''
+    try { $text = [string]$ErrorRecord.Exception.Message } catch { $null = $_ }
+    if ([string]::IsNullOrWhiteSpace($text)) { try { $text = [string]$ErrorRecord } catch { $null = $_ } }
+    if ([string]::IsNullOrWhiteSpace($text)) { $text = 'The action wrote an error.' }
+    return $text
 }
 
 function Invoke-SuiteUiWork {
@@ -3128,7 +3145,11 @@ function Invoke-SuiteUiWork {
     .OUTPUTS
         Result, Error (text or $null), ErrorRecord, CancelRequested, Abandoned (work that was dropped), NoSiteChange
         (the dropped work had not reached the site: read-only work, or a Cancel while the connection was made),
-        ConnectFailed, State.
+        ConnectFailed, StreamErrorCount, State.
+
+        An error that the work writes without throwing (Write-Error, or a cmdlet under -ErrorAction Continue) does not stop
+        the work. The first one is returned as Error and ErrorRecord when the work threw nothing, with the Result that
+        was set before it, and StreamErrorCount counts them.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Runs the work that the caller confirmed.')]
     [CmdletBinding()]
@@ -3145,6 +3166,7 @@ function Invoke-SuiteUiWork {
         [scriptblock]$OnItem
     )
     if ($script:SuiteUiWorkContext -and -not $script:SuiteUiWorkContext.Finished) { throw 'Another action is still running.' }
+    $script:SuiteUiWorkYard = @(Stop-SuiteBgWork -Graveyard $script:SuiteUiWorkYard)
 
     $dlgXaml = @'
 <Controls:MetroWindow
@@ -3220,10 +3242,9 @@ function Invoke-SuiteUiWork {
     try { Register-SuiteTitleForeground -Window $dlg; Set-SuiteAccentButtonResource -Window $dlg } catch { $null = $_ }
     $dlg.Title = $Title
 
-    Invoke-SuiteBgReap
     $handle = Start-SuiteBgWork -Runspace $Runspace -ScriptBlock (Get-SuiteUiWorkScript) `
         -ArgumentList $SiteCode, $SMSProvider, $ScriptBlock.ToString(), $ArgumentList `
-        -OnItem $OnItem -MaxItemsPerTick 200 -InitialProgress $Message -CaptureErrorStream -OnDone {
+        -OnItem $OnItem -MaxItemsPerTick 200 -InitialProgress $Message -OnDone {
             $c = $script:SuiteUiWorkContext
             $c.Finished = $true
             $c.Dialog.Close()
@@ -3267,9 +3288,7 @@ function Invoke-SuiteUiWork {
             # The dialog ended without the worker (the window host is closing). The runspace is not safe to reuse.
             $ctx.Finished = $true
             $ctx.Abandoned = $true
-            $handle.Discarded = $true
-            if ($handle.Timer) { $handle.Timer.Stop() }
-            Add-SuiteBgReap -PowerShell $handle.PowerShell
+            $script:SuiteUiWorkYard = @(Stop-SuiteBgWork -Handle $handle -Discard -Graveyard $script:SuiteUiWorkYard)
             Close-SuiteBgRunspace -Runspace $Runspace
         }
         $script:SuiteUiWorkContext = $null
@@ -3277,14 +3296,23 @@ function Invoke-SuiteUiWork {
 
     $state = $handle.State
     $errorText = $null
-    if (-not $ctx.Abandoned -and $state['Error']) { $errorText = [string]$state['Error'] }
+    $errorRecord = $state['ErrorRecord']
+    if (-not $ctx.Abandoned) {
+        if ($state['Error']) { $errorText = [string]$state['Error'] }
+        elseif ($state['StreamError']) {
+            # The worker wrote a non-terminating error and went on: report it with the partial result.
+            $errorText = Get-SuiteStreamErrorText -ErrorRecord $state['StreamError']
+            if (-not $errorRecord) { $errorRecord = $state['StreamError'] }
+        }
+    }
     return [pscustomobject]@{
         Result          = $state['Result']
         Error           = $errorText
-        ErrorRecord     = $state['ErrorRecord']
+        ErrorRecord     = $errorRecord
         CancelRequested = [bool]$ctx.CancelRequested
         Abandoned       = [bool]$ctx.Abandoned
         NoSiteChange    = [bool]$ctx.NoSiteChange
+        StreamErrorCount = [int]$state['StreamErrorCount']
         ConnectFailed   = [bool]$state['ConnectFailed']
         State           = $state
     }
