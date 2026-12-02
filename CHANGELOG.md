@@ -5,8 +5,24 @@
 ### Changed
 
 - Run every Configuration Manager call of the window in the background: connect, validate, deploy, distribute content, ring validation, ring runs, promote, the open runs, the update rollout and the lookups after Browse. The window stays responsive.
-- Show a progress dialog with Cancel for each of these actions. A call that changes the site finishes first. The window then says what was and was not created.
+- Show a progress dialog with Cancel for each of these actions. A call that changes the site finishes first. The window then says what was and was not created. Open Runs can update local run files while it reads the site, so its Cancel lets the run in work finish.
 - Refuse to close the window while such an action runs.
+- Stop a ring run at Cancel when the audit log probe is the last step before the create, and keep the fact that the content was sent.
+- Refuse to create a Required ring whose deadline has passed at the moment of the create. Review a new schedule instead.
+- Check the run file again under the lock before ring 1 of a new run is created, so that another session that promoted ring 1 is not overwritten.
+- Say that a ring is still Creating when the run file cannot record that the create was cancelled or failed.
+- Stop a rollout stage before the next item when the run file cannot record progress, and name the items that did not run.
+- Reset the validation when the site code or the SMS Provider changes. Refuse work when either is not set.
+- Do not accept the result of a connect that was cancelled.
+- Say that every group was sent after a Cancel in the last group only when no group failed.
+- Report a rollout dry run that stopped by an error as a failure.
+- Say in the tooltip of the deadline offset that 0 leaves the deadline unchanged.
+- Reject a handoff that is too deep to check or that is an array, and read and write one file for a relative path.
+- Report an error that a site action writes without stopping, with the result of the steps that finished.
+- Enter the site drive again when an earlier action left the location on another drive.
+- Drop a site action at once when Cancel is selected while the connection is made.
+- Dispose a background pipeline that was abandoned, after it stops.
+- Stop the queued items of a read-only action at Cancel.
 
 ### Added
 

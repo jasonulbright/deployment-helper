@@ -4648,10 +4648,31 @@ function Invoke-DhRingStep {
             if (-not $auditGate.Success) {
                 $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = ("Audit log unavailable; deployment was not created: {0}" -f $auditGate.Error) }
             }
+            elseif (Test-SuiteWorkCancel -State $State) {
+                # The audit probe opens a file and can take time: Cancel in that time still stops the create.
+                if (-not $sent) {
+                    return @{ Success = $false; Cancelled = $true; DeploymentID = $null; DeploymentUniqueID = $null; AuditLogged = $true; AuditError = ''; Error = 'Cancelled before the deployment was created. Nothing was changed.' }
+                }
+                $result = @{ Success = $false; Cancelled = $true; DeploymentID = $null; DeploymentUniqueID = $null; Error = ('Cancelled. The content was sent to distribution point group {0}; the deployment was not created.' -f $Ring.DPGroup) }
+            }
             else {
-                Set-DhWorkProgress -State $State -Text ('{0}: creating the deployment. This step cannot be stopped.' -f $label)
-                $result = Invoke-RingDeployment -Type $current.Type -TargetObject $current.Object -Collection $Collection `
-                    -Ring $Ring -ProgramName $current.ProgramName -TimeBasedOn $current.Plan.TimeBasedOn
+                # The deadline was checked when the plan was validated. Distribution or an earlier ring can take long, so it is
+                # checked again at the moment of the create: a deadline in the past makes the site enforce at once.
+                $expired = $null
+                if ([string]$Ring.Purpose -eq 'Required') {
+                    $deadline = ConvertFrom-RingDateText $Ring.DeadlineDateTime
+                    if ($null -ne $deadline -and $deadline -le (Get-RingNow -TimeBasedOn ([string]$current.Plan.TimeBasedOn))) { $expired = $deadline }
+                }
+                if ($null -ne $expired) {
+                    $sentText = if ($sent) { (' The content was sent to distribution point group {0}.' -f $Ring.DPGroup) } else { '' }
+                    $result = @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null
+                        Error = ('The deadline {0} of {1} has passed. The deployment was not created.{2} Review a new schedule and run the ring again.' -f $expired.ToString('yyyy-MM-dd HH:mm'), $label, $sentText) }
+                }
+                else {
+                    Set-DhWorkProgress -State $State -Text ('{0}: creating the deployment. This step cannot be stopped.' -f $label)
+                    $result = Invoke-RingDeployment -Type $current.Type -TargetObject $current.Object -Collection $Collection `
+                        -Ring $Ring -ProgramName $current.ProgramName -TimeBasedOn $current.Plan.TimeBasedOn
+                }
             }
         }
     }
@@ -4768,6 +4789,18 @@ function Invoke-DhRingRunHeld {
     $lock = $null
     try {
         $lock = Enter-RingRunLock -Path $path
+        # The file was visible before this lock: another session can have promoted ring 1 in between. Read it again and
+        # stop when ring 1 is no longer held, so that this start does not overwrite the newer state.
+        $onDisk = Read-RingRun -Path $path
+        $diskRing1 = Get-RingRunRing -Run $onDisk -RingIndex 1
+        if ($null -eq $diskRing1 -or [string]$diskRing1.Status -ne 'Held') {
+            $diskStatus = if ($diskRing1) { [string]$diskRing1.Status } else { 'missing' }
+            $out.Title = 'Ring Run Not Started'; $out.Icon = 'Warn'
+            $out.Message = ("Another session changed ring 1 of this run before it started (ring 1 is {0}). This start created nothing.`n`nRefresh Open Runs to see the run." -f $diskStatus)
+            $out.Status = 'Ring run not started. Another session changed ring 1.'
+            return $out
+        }
+        $run = $onDisk
         $ring1 = Get-RingRunRing -Run $run -RingIndex 1
         [void](Set-RingRunRingStatus -Run $run -RingIndex 1 -Status Creating)
         try { Save-RingRun -Run $run -Path $path }
@@ -4779,18 +4812,24 @@ function Invoke-DhRingRunHeld {
         $res = Invoke-DhRingStep -State $State -Validated $Validated -Ring $ring1 -Collection $Validated.Collections[1] -RunId $RunId -AuditLogPath $AuditLogPath
         if (-not $res.Success) {
             [void](Set-RingRunRingStatus -Run $run -RingIndex 1 -Status Held)
+            $rolledBack = $true
             try { Save-RingRun -Run $run -Path $path }
-            catch { Add-SuiteWorkItem -State $State -Item ("Ring 1 remains Creating until live reconciliation can confirm no deployment exists: {0}" -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.')) }
+            catch {
+                $rolledBack = $false
+                Add-SuiteWorkItem -State $State -Item ("Ring 1 remains Creating until live reconciliation can confirm no deployment exists: {0}" -f (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.'))
+            }
             if ($res.Cancelled) {
                 $out.Cancelled = $true; $out.Title = 'Ring Run Cancelled'; $out.Icon = 'Warn'
                 $out.RowCheck = [string]$res.Error
-                $out.Message = ("Ring 1: {0}`n`nThe run file was written. The run stays open with every ring held. Use Promote in Open Runs to create ring 1." -f $res.Error)
+                $out.Message = if ($rolledBack) { ("Ring 1: {0}`n`nThe run file was written. The run stays open with every ring held. Use Promote in Open Runs to create ring 1." -f $res.Error) }
+                else { ("Ring 1: {0}`n`nThe run file could not be updated, so ring 1 is still saved as Creating. Refresh Open Runs to reconcile it. Promote does not accept a Creating ring until then." -f $res.Error) }
                 $out.Status = 'Ring run cancelled. Ring 1 was not created.'
                 return $out
             }
             $out.RowCheck = ('Failed: {0}' -f $res.Error)
             $out.Title = 'Ring 1 Failed'; $out.Icon = 'Error'
-            $out.Message = ("{0}`n`nThe run stays open. If the run file could not be updated, refresh Open Runs after the create recovery wait." -f $res.Error)
+            $out.Message = if ($rolledBack) { ("{0}`n`nThe run stays open." -f $res.Error) }
+            else { ("{0}`n`nThe run file could not be updated, so ring 1 is still saved as Creating. Refresh Open Runs after the create recovery wait." -f $res.Error) }
             return $out
         }
         $out.RowCheck = ('Created: {0}' -f $res.DeploymentID)
@@ -4903,16 +4942,22 @@ function Invoke-DhRingPromoteCreate {
     $res = Invoke-DhRingStep -State $State -Validated $validated -Ring $ring -Collection $Plan.Collection -RunId ([string]$run.RunId) -AuditLogPath $AuditLogPath
     if (-not $res.Success) {
         [void](Set-RingRunRingStatus -Run $run -RingIndex $RingIndex -Status Held)
+        $rolledBack = $true
         try { Save-RingRun -Run $run -Path $RunPath }
-        catch { Add-SuiteWorkItem -State $State -Item ("Ring {0} remains Creating until live reconciliation can confirm no deployment exists: {1}" -f $RingIndex, (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.')) }
+        catch {
+            $rolledBack = $false
+            Add-SuiteWorkItem -State $State -Item ("Ring {0} remains Creating until live reconciliation can confirm no deployment exists: {1}" -f $RingIndex, (Get-UserErrorText -ErrorRecord $_ -LogDetail -Fallback 'See the log file.'))
+        }
         if ($res.Cancelled) {
             $out.Cancelled = $true; $out.Title = 'Promote Cancelled'; $out.Icon = 'Warn'
-            $out.Message = ("Ring {0}: {1}`n`nThe ring stays held." -f $RingIndex, $res.Error)
+            $out.Message = if ($rolledBack) { ("Ring {0}: {1}`n`nThe ring stays held." -f $RingIndex, $res.Error) }
+            else { ("Ring {0}: {1}`n`nThe run file could not be updated, so the ring is still saved as Creating. Refresh Open Runs to reconcile it before you promote it again." -f $RingIndex, $res.Error) }
             $out.Status = ('Promote cancelled. Ring {0} was not created.' -f $RingIndex)
             return $out
         }
         $out.Title = 'Promote Failed'; $out.Icon = 'Error'
-        $out.Message = ("{0}`n`nIf the run file could not be updated, refresh Open Runs after the create recovery wait." -f $res.Error)
+        $out.Message = if ($rolledBack) { ("{0}`n`nThe ring stays held." -f $res.Error) }
+        else { ("{0}`n`nThe run file could not be updated, so the ring is still saved as Creating. Refresh Open Runs after the create recovery wait." -f $res.Error) }
         return $out
     }
     $out.Created = $true
@@ -5128,6 +5173,14 @@ function Invoke-DhRolloutStage {
         }
         else {
             Add-SuiteWorkItem -State $State -Item ('Item {0} failed: {1}' -f $it.Index, $res.Error)
+            break
+        }
+        if ($out.RunFileFailed) {
+            # The next item would create objects that the run file cannot record. Stop here and name what did not run.
+            $out.NotRun = @($Items | Select-Object -Skip ($i + 1) | ForEach-Object { [int]$_.Index })
+            if ($out.NotRun.Count -gt 0) {
+                Add-SuiteWorkItem -State $State -Item ('The stage stopped because the run file cannot be written. Item(s) {0} did not run. Fix the run folder, then run the step again.' -f ($out.NotRun -join ', '))
+            }
             break
         }
     }

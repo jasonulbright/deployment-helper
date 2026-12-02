@@ -437,6 +437,11 @@ function Invoke-DhWork {
         [switch]$ReadOnly,
         $Owner = $window
     )
+    if ([string]::IsNullOrWhiteSpace([string]$global:Prefs['SiteCode']) -or [string]::IsNullOrWhiteSpace([string]$global:Prefs['SMSProvider'])) {
+        # Without the site settings the work would skip its connection and run on the session of an earlier site.
+        $script:ConnectedToCM = $false
+        return [PSCustomObject]@{ Result = $null; Error = 'The site code and the SMS Provider are not set. Open Options > Connection.'; ErrorRecord = $null; CancelRequested = $false; Abandoned = $false; ConnectFailed = $true; State = @{} }
+    }
     if (-not $script:WorkRunspace -or $script:WorkRunspace.RunspaceStateInfo.State -ne 'Opened') {
         $startText = ''
         try { $script:WorkRunspace = New-SuiteBgRunspace -ModulePath $__modulePath -LogPath $toolLogPath }
@@ -837,6 +842,13 @@ function Connect-IfNeeded {
         $State['Result'] = $true
     }
     Update-FooterSite
+    # Cancel can come after the worker set its result and before the dialog closed: the cancel wins.
+    if ($work.Abandoned) {
+        $script:ConnectedToCM = $false
+        Add-LogLine -Message 'Connect cancelled.'
+        Set-StatusText -Text 'Connect cancelled.'
+        return $false
+    }
     if ($work.Result -eq $true) {
         $script:ConnectedToCM = $true
         Add-LogLine -Message 'Connected.'
@@ -844,11 +856,6 @@ function Connect-IfNeeded {
         return $true
     }
     $script:ConnectedToCM = $false
-    if ($work.Abandoned) {
-        Add-LogLine -Message 'Connect cancelled.'
-        Set-StatusText -Text 'Connect cancelled.'
-        return $false
-    }
     Add-LogLine -Message 'Failed to connect. Check site code, provider, and ConfigurationManager module.'
     Set-StatusText -Text 'Connection failed.'
     return $false
@@ -1990,7 +1997,7 @@ function Invoke-DhDistribute {
     } else {
         Set-StatusText -Text ('Distribution completed with {0} failure(s). See log.' -f $failed.Count)
     }
-    if ($work.CancelRequested) { Add-LogLine -Message 'Cancel was selected during the last group. Every selected group was sent to the site.' }
+    if ($work.CancelRequested -and $failed.Count -eq 0) { Add-LogLine -Message 'Cancel was selected during the last group. Every selected group was sent to the site.' }
 }
 
 function Get-CurrentDistributionType {
@@ -2286,6 +2293,8 @@ function New-ConnectionPanel {
         param([string]$Site, [string]$Prov)
         try { Disconnect-CMSite } catch { <# Disconnecting from the CM site is cleanup, and the connection state is reset on the next line. #> $null = $_ }
         $script:ConnectedToCM = $false
+        # The validated application, package or collection came from the old site: Deploy needs a new validation.
+        Reset-ValidationUi
         Add-LogLine -Message ('Connection settings updated: Site={0} Provider={1}' -f $Site, $Prov)
     }
 
@@ -2844,7 +2853,7 @@ function New-TemplatesPanel {
     [System.Windows.Controls.Grid]::SetRow($lblDead, 5); [System.Windows.Controls.Grid]::SetColumn($lblDead, 0)
     [void]$form.Children.Add($lblDead)
     $txtDead = New-Object System.Windows.Controls.TextBox
-    $txtDead.ToolTip = 'Hours from the available time to the deadline, or 0 for no deadline.'
+    $txtDead.ToolTip = 'Hours from the available time to the deadline, or 0 to leave the deadline unchanged.'
     $txtDead.Name = 'txtDead'
     $txtDead.FontSize = 12; $txtDead.Height = 32; $txtDead.VerticalContentAlignment = 'Center'; $txtDead.Margin = '0,4,0,4'
     $txtDead.Width = 80; $txtDead.HorizontalAlignment = 'Left'; $txtDead.Text = '0'
@@ -4689,7 +4698,7 @@ function Invoke-RolloutStep1 {
     Add-LogLine -Message ('Rollout run {0}: step 1, {1} item(s){2}.' -f $runId, $testItems.Count, $(if ($dry) { ', dry run' } else { '' }))
     $stage = Invoke-RolloutStepRun -Items $testItems -Settings $settings -Schedule $testSched -RunId $runId -DryRun $dry -Run $run
     $done = $stage.Done
-    if ($dry) { Set-StatusText -Text $(if ($stage.Cancelled) { 'Dry run cancelled. Nothing was created.' } else { 'Dry run finished. Nothing was created.' }); return }
+    if ($dry) { Set-StatusText -Text $(if ($stage.Failed) { 'Dry run stopped by an error. Nothing was created. See the log.' } elseif ($stage.Cancelled) { 'Dry run cancelled. Nothing was created.' } else { 'Dry run finished. Nothing was created.' }); return }
     if ($done -eq $testItems.Count) { $run.State = 'TestDone' }
     try { [void](Save-RolloutRun -Folder (Get-RolloutRunFolder) -Run $run) } catch { Add-LogLine -Message 'The run file could not be written.' }
     $script:RolloutRun = $run
@@ -4751,7 +4760,7 @@ function Invoke-RolloutStep2 {
     Add-LogLine -Message ('Rollout run {0}: step 2, {1} item(s){2}.' -f $run.RunId, $pending.Count, $(if ($dry) { ', dry run' } else { '' }))
     $stage = Invoke-RolloutStepRun -Items $pending -Settings $settings -Schedule $sched -RunId ([string]$run.RunId) -DryRun $dry -Run $run
     $done = $stage.Done
-    if ($dry) { Set-StatusText -Text $(if ($stage.Cancelled) { 'Dry run cancelled. Nothing was created.' } else { 'Dry run finished. Nothing was created.' }); return }
+    if ($dry) { Set-StatusText -Text $(if ($stage.Failed) { 'Dry run stopped by an error. Nothing was created. See the log.' } elseif ($stage.Cancelled) { 'Dry run cancelled. Nothing was created.' } else { 'Dry run finished. Nothing was created.' }); return }
     if (@(Get-RolloutProdItem -Run $run).Count -eq 0 -and @($run.Items | Where-Object { $_.Stage -eq 'Prod' -and $_.Status -ne 'Done' }).Count -eq 0) { $run.State = 'Closed' }
     try { [void](Save-RolloutRun -Folder (Get-RolloutRunFolder) -Run $run) } catch { Add-LogLine -Message 'The run file could not be written.' }
     Update-RolloutRunCombo

@@ -15,7 +15,7 @@ BeforeAll {
     function New-Ring {
         param([int]$Index, [string]$DPGroup = '')
         [PSCustomObject]@{ Index = $Index; Name = "R$Index"; Purpose = 'Required'; CollectionID = "MCM0000$Index"; DPGroup = $DPGroup
-            AvailableDateTime = [datetime]'2026-12-01T08:00:00'; DeadlineDateTime = [datetime]'2026-12-02T08:00:00'; SuccessThresholdPercent = $null }
+            AvailableDateTime = [datetime]'2098-12-01T08:00:00'; DeadlineDateTime = [datetime]'2098-12-02T08:00:00'; SuccessThresholdPercent = $null }
     }
     function New-Validated {
         param([object[]]$Rows)
@@ -173,6 +173,138 @@ Describe 'Cancel of a rollout stage' {
     }
 }
 
+Describe 'A ring step re-checks Cancel and the deadline at the create' {
+    BeforeEach {
+        $script:Audit = Join-Path $TestDrive ('audit-{0}.jsonl' -f [guid]::NewGuid().ToString('N'))
+        $global:DhTestState = New-WorkState
+        $global:DhProbeCount = 0
+        Mock Get-RingObjectIdentity -ModuleName DeploymentHelperCommon { [PSCustomObject]@{ ID = 'A'; Name = 'App' } }
+        Mock Test-RingPreflight -ModuleName DeploymentHelperCommon {
+            @{ Ok = $true; Object = [PSCustomObject]@{ LocalizedDisplayName = 'App'; SoftwareVersion = '1.0' }; ObjectMessage = ''
+                Rings = @(@{ Collection = [PSCustomObject]@{ Name = 'Pilot'; CollectionID = 'MCM00001'; MemberCount = 1 }; Message = '' }) }
+        }
+        Mock Invoke-RingDeployment -ModuleName DeploymentHelperCommon { @{ Success = $true; DeploymentID = 100; DeploymentUniqueID = 'U'; Error = $null } }
+        Mock New-RingAuditRecord -ModuleName DeploymentHelperCommon { @{ DeploymentType = 'Application'; Result = 'x' } }
+    }
+    AfterEach {
+        Remove-Variable -Name DhTestState -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name DhProbeCount -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'creates nothing when Cancel is selected while the final audit probe runs' {
+        Mock Test-DeploymentLogWritable -ModuleName DeploymentHelperCommon { $global:DhTestState.Cancel = $true; @{ Success = $true; Error = '' } }
+        $v = New-Validated -Rows @(New-Ring -Index 1)
+        $r = Invoke-DhRingStep -State $global:DhTestState -Validated $v -Ring $v.Rows[0] -Collection $v.Collections[1] -RunId 'R1' -AuditLogPath $script:Audit
+        $r.Success | Should -BeFalse
+        $r.Cancelled | Should -BeTrue
+        $r.Error | Should -Match 'Nothing was changed'
+        Should -Invoke Invoke-RingDeployment -ModuleName DeploymentHelperCommon -Times 0 -Exactly
+    }
+
+    It 'keeps the fact that the content was sent when Cancel comes during the final audit probe' {
+        Mock Invoke-ContentDistributionToGroups -ModuleName DeploymentHelperCommon { @{ Group = 'DPG'; Success = $true } }
+        Mock Test-DeploymentLogWritable -ModuleName DeploymentHelperCommon {
+            $global:DhProbeCount++
+            if ($global:DhProbeCount -ge 2) { $global:DhTestState.Cancel = $true }
+            @{ Success = $true; Error = '' }
+        }
+        $v = New-Validated -Rows @(New-Ring -Index 1 -DPGroup 'DPG')
+        $r = Invoke-DhRingStep -State $global:DhTestState -Validated $v -Ring $v.Rows[0] -Collection $v.Collections[1] -RunId 'R1' -AuditLogPath $script:Audit
+        $r.Cancelled | Should -BeTrue
+        $r.Error | Should -Match 'content was sent to distribution point group DPG; the deployment was not created'
+        Should -Invoke Invoke-RingDeployment -ModuleName DeploymentHelperCommon -Times 0 -Exactly
+    }
+
+    It 'does not create a Required ring whose deadline has passed by the time of the create' {
+        $ring = New-Ring -Index 1
+        $ring.AvailableDateTime = [datetime]'2020-01-01T08:00:00'
+        $ring.DeadlineDateTime = [datetime]'2020-01-02T08:00:00'
+        $v = New-Validated -Rows @($ring)
+        $r = Invoke-DhRingStep -State $global:DhTestState -Validated $v -Ring $v.Rows[0] -Collection $v.Collections[1] -RunId 'R1' -AuditLogPath $script:Audit
+        $r.Success | Should -BeFalse
+        $r.Error | Should -Match 'has passed'
+        $r.Error | Should -Match 'Review a new schedule'
+        Should -Invoke Invoke-RingDeployment -ModuleName DeploymentHelperCommon -Times 0 -Exactly
+    }
+
+    It 'creates the ring when the deadline is still ahead' {
+        $v = New-Validated -Rows @(New-Ring -Index 1)
+        $r = Invoke-DhRingStep -State $global:DhTestState -Validated $v -Ring $v.Rows[0] -Collection $v.Collections[1] -RunId 'R1' -AuditLogPath $script:Audit
+        $r.Success | Should -BeTrue
+        Should -Invoke Invoke-RingDeployment -ModuleName DeploymentHelperCommon -Times 1 -Exactly
+    }
+}
+
+Describe 'A held ring run under the run lock' {
+    BeforeEach {
+        $script:Audit = Join-Path $TestDrive ('audit-{0}.jsonl' -f [guid]::NewGuid().ToString('N'))
+        $global:DhTestState = New-WorkState
+        $global:DhSaveCount = 0
+        Mock Get-RingObjectIdentity -ModuleName DeploymentHelperCommon { @{ ID = 'A'; Name = 'App'; Type = 'Application'; ProgramName = '' } }
+        Mock Test-RingPreflight -ModuleName DeploymentHelperCommon {
+            @{ Ok = $true; Object = [PSCustomObject]@{ LocalizedDisplayName = 'App'; SoftwareVersion = '1.0' }; ObjectMessage = ''
+                Rings = @(@{ Collection = [PSCustomObject]@{ Name = 'Pilot'; CollectionID = 'MCM00001'; MemberCount = 1 }; Message = '' }) }
+        }
+        Mock New-RingAuditRecord -ModuleName DeploymentHelperCommon { @{ DeploymentType = 'Application'; Result = 'x' } }
+    }
+    AfterEach {
+        Remove-Variable -Name DhTestState -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name DhSaveCount -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'starts nothing when another session advanced ring 1 before the lock was taken' {
+        Mock Invoke-RingDeployment -ModuleName DeploymentHelperCommon { @{ Success = $true; DeploymentID = 100; DeploymentUniqueID = 'U'; Error = $null } }
+        Mock Read-RingRun -ModuleName DeploymentHelperCommon { [PSCustomObject]@{ Rings = @([PSCustomObject]@{ Index = 1; Status = 'Created' }) } }
+        $folder = Join-Path $TestDrive 'runs-advanced'
+        $v = New-Validated -Rows @((New-Ring -Index 1), (New-Ring -Index 2))
+        $out = Invoke-DhRingRunHeld -State $global:DhTestState -Validated $v -RunId 'R1' -AuditLogPath $script:Audit -RunFolder $folder
+        $out.Title | Should -Be 'Ring Run Not Started'
+        $out.Message | Should -Match 'ring 1 is Created'
+        Should -Invoke Invoke-RingDeployment -ModuleName DeploymentHelperCommon -Times 0 -Exactly
+        @(Get-ChildItem -LiteralPath $folder -Filter '*.lock' -ErrorAction SilentlyContinue).Count | Should -Be 0
+    }
+
+    It 'says that ring 1 is still Creating when the rollback cannot be saved' {
+        Mock Invoke-RingDeployment -ModuleName DeploymentHelperCommon { @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = 'The create failed.' } }
+        Mock Save-RingRun -ModuleName DeploymentHelperCommon { $global:DhSaveCount++; if ($global:DhSaveCount -ge 2) { throw 'disk full' } }
+        $folder = Join-Path $TestDrive 'runs-rollback-fails'
+        $v = New-Validated -Rows @((New-Ring -Index 1), (New-Ring -Index 2))
+        $out = Invoke-DhRingRunHeld -State $global:DhTestState -Validated $v -RunId 'R1' -AuditLogPath $script:Audit -RunFolder $folder
+        $out.Title | Should -Be 'Ring 1 Failed'
+        $out.Message | Should -Match 'still saved as Creating'
+    }
+
+    It 'says only that the run stays open when the rollback was saved' {
+        Mock Invoke-RingDeployment -ModuleName DeploymentHelperCommon { @{ Success = $false; DeploymentID = $null; DeploymentUniqueID = $null; Error = 'The create failed.' } }
+        Mock Save-RingRun -ModuleName DeploymentHelperCommon { $global:DhSaveCount++ }
+        $folder = Join-Path $TestDrive 'runs-rollback-saved'
+        $v = New-Validated -Rows @((New-Ring -Index 1), (New-Ring -Index 2))
+        $out = Invoke-DhRingRunHeld -State $global:DhTestState -Validated $v -RunId 'R1' -AuditLogPath $script:Audit -RunFolder $folder
+        $out.Title | Should -Be 'Ring 1 Failed'
+        $out.Message | Should -Not -Match 'still saved as Creating'
+        $out.Message | Should -Match 'The run stays open'
+    }
+}
+
+Describe 'A rollout stage stops when the run file cannot record progress' {
+    It 'starts no further item and names the items that did not run' {
+        $global:DhTestState = New-WorkState
+        Mock Invoke-RolloutItem -ModuleName DeploymentHelperCommon { @{ Success = $true; CollectionId = 'MCM00099'; DeploymentId = '5'; Error = ''; Created = $true } }
+        Mock Save-RolloutRun -ModuleName DeploymentHelperCommon { throw 'The folder is not available.' }
+        $items = 1..3 | ForEach-Object { [PSCustomObject]@{ Index = $_; CollectionName = "C$_"; CollectionId = ''; Exists = $false; Status = 'Planned'; Message = ''; DeploymentId = '' } }
+        try {
+            $out = Invoke-DhRolloutStage -State $global:DhTestState -Items $items -Settings @{} -Schedule @{} -RunId 'RO' -AuditLogPath 'a' -RunFolder 'f' -DryRun $false -Run ([PSCustomObject]@{ RunId = 'RO' })
+            $queued = $global:DhTestState.Queue.ToArray() -join "`n"
+        }
+        finally { Remove-Variable -Name DhTestState -Scope Global }
+        $out.Done | Should -Be 1
+        $out.RunFileFailed | Should -BeTrue
+        $out.NotRun -join ',' | Should -Be '2,3'
+        Should -Invoke Invoke-RolloutItem -ModuleName DeploymentHelperCommon -Times 1 -Exactly
+        $queued | Should -Match 'Item\(s\) 2, 3 did not run'
+    }
+}
+
 Describe 'The window reports a cancelled or unfinished deployment' {
     BeforeAll {
         $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:AppRoot 'start-deploymenthelper.ps1'), [ref]$null, [ref]$null)
@@ -237,20 +369,65 @@ Describe 'The window makes no Configuration Manager call on the UI thread' {
             }
         } while ($changed)
 
-        $shellAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:AppRoot 'start-deploymenthelper.ps1'), [ref]$null, [ref]$null)
-        $script:UiCalls = @(foreach ($c in $shellAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+        # The calls of the window thread. A script block is background work only when it binds to -ScriptBlock of Invoke-DhWork
+        # (or to AddScript): the script block of -OnItem runs on the dispatcher. Get-DhRingRunState reads local run files, unless
+        # -Live (or a splat, which may hold it) is given.
+        function Test-LiveArgument {
+            param($Command)
+            foreach ($el in @($Command.CommandElements)) {
+                if ($el -is [System.Management.Automation.Language.CommandParameterAst] -and 'Live'.StartsWith($el.ParameterName, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+                if ($el -is [System.Management.Automation.Language.VariableExpressionAst] -and $el.Splatted) { return $true }
+            }
+            return $false
+        }
+        function Test-WorkerScriptBlock {
+            param($Command, $ScriptBlockAst)
+            $elements = @($Command.CommandElements)
+            for ($k = 1; $k -lt $elements.Count; $k++) {
+                $el = $elements[$k]
+                if ($el -isnot [System.Management.Automation.Language.CommandParameterAst] -or $el.ParameterName -ne 'ScriptBlock') { continue }
+                if ($el.Argument -and [object]::ReferenceEquals($el.Argument, $ScriptBlockAst)) { return $true }
+                if (-not $el.Argument -and ($k + 1) -lt $elements.Count -and [object]::ReferenceEquals($elements[$k + 1], $ScriptBlockAst)) { return $true }
+            }
+            return $false
+        }
+        function Get-UiSiteCall {
+            param($Ast, [hashtable]$SiteMap, [string]$SiteRegex)
+            foreach ($c in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
                 $name = $c.GetCommandName()
-                if (-not $name -or -not ($site.ContainsKey($name) -or $name -match $siteRx)) { continue }
+                if (-not $name -or -not ($SiteMap.ContainsKey($name) -or $name -match $SiteRegex)) { continue }
+                if ($name -eq 'Get-DhRingRunState' -and -not (Test-LiveArgument -Command $c)) { continue }
                 $inBackground = $false
                 for ($p = $c.Parent; $p; $p = $p.Parent) {
                     if ($p -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) { continue }
                     $q = $p.Parent
-                    if ($q -is [System.Management.Automation.Language.CommandAst] -and $q.GetCommandName() -eq 'Invoke-DhWork') { $inBackground = $true }
+                    if ($q -is [System.Management.Automation.Language.CommandAst] -and $q.GetCommandName() -eq 'Invoke-DhWork' -and (Test-WorkerScriptBlock -Command $q -ScriptBlockAst $p)) { $inBackground = $true }
                     if ($q -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $q.Member.Extent.Text -eq 'AddScript') { $inBackground = $true }
                 }
                 if (-not $inBackground) { '{0} (line {1})' -f $name, $c.Extent.StartLineNumber }
-            })
+            }
+        }
+        $script:SiteRx = $siteRx
+        $shellAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:AppRoot 'start-deploymenthelper.ps1'), [ref]$null, [ref]$null)
+        $script:UiCalls = @(Get-UiSiteCall -Ast $shellAst -SiteMap $site -SiteRegex $siteRx)
         $script:SiteFunctions = $site
+    }
+
+    It 'exempts only the script block of -ScriptBlock of Invoke-DhWork' {
+        $inWorker = [System.Management.Automation.Language.Parser]::ParseInput('Invoke-DhWork -Title t -ScriptBlock { Get-CimInstance X }', [ref]$null, [ref]$null)
+        $inOnItem = [System.Management.Automation.Language.Parser]::ParseInput('Invoke-DhWork -Title t -OnItem { Get-CimInstance X } -ScriptBlock { 1 }', [ref]$null, [ref]$null)
+        @(Get-UiSiteCall -Ast $inWorker -SiteMap @{} -SiteRegex $script:SiteRx) | Should -BeNullOrEmpty
+        @(Get-UiSiteCall -Ast $inOnItem -SiteMap @{} -SiteRegex $script:SiteRx).Count | Should -Be 1
+    }
+
+    It 'exempts Get-DhRingRunState only for a local read' {
+        $map = @{ 'Get-DhRingRunState' = $true }
+        $local = [System.Management.Automation.Language.Parser]::ParseInput('Get-DhRingRunState -RunFolder $f -Closed:$c', [ref]$null, [ref]$null)
+        $live = [System.Management.Automation.Language.Parser]::ParseInput('Get-DhRingRunState -RunFolder $f -Live', [ref]$null, [ref]$null)
+        $splat = [System.Management.Automation.Language.Parser]::ParseInput('Get-DhRingRunState @args1', [ref]$null, [ref]$null)
+        @(Get-UiSiteCall -Ast $local -SiteMap $map -SiteRegex $script:SiteRx) | Should -BeNullOrEmpty
+        @(Get-UiSiteCall -Ast $live -SiteMap $map -SiteRegex $script:SiteRx).Count | Should -Be 1
+        @(Get-UiSiteCall -Ast $splat -SiteMap $map -SiteRegex $script:SiteRx).Count | Should -Be 1
     }
 
     It 'knows the site functions of the module' {
@@ -259,7 +436,7 @@ Describe 'The window makes no Configuration Manager call on the UI thread' {
 
     It 'calls a site function from the window thread only to read run files without the site' {
         # Get-DhRingRunState without -Live reads the run files only.
-        @($script:UiCalls | Where-Object { $_ -notmatch '^Get-DhRingRunState ' }) | Should -BeNullOrEmpty
+        @($script:UiCalls) | Should -BeNullOrEmpty
     }
 
     It 'keeps the window open while a site action runs' {
@@ -271,5 +448,82 @@ Describe 'The window makes no Configuration Manager call on the UI thread' {
 
     It 'has no Dispatcher pump that stands in for background work' {
         (Get-Content -LiteralPath (Join-Path $script:AppRoot 'start-deploymenthelper.ps1') -Raw) | Should -Not -Match 'Dispatcher\.Invoke\(\[Action\]'
+    }
+}
+
+Describe 'The window handles the site settings, a cancelled connect and a failed stage' {
+    BeforeAll {
+        $script:Ast2 = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:AppRoot 'start-deploymenthelper.ps1'), [ref]$null, [ref]$null)
+        $script:ShellText = Get-Content -LiteralPath (Join-Path $script:AppRoot 'start-deploymenthelper.ps1') -Raw
+        function Get-ShellFunctionText {
+            param([string]$Name)
+            $def = $script:Ast2.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $Name }, $true)
+            if (-not $def) { throw "function $Name not found in the script" }
+            return $def.Extent.Text
+        }
+    }
+
+    It 'sends no work to the site when the site code or the SMS Provider is not set' {
+        . ([scriptblock]::Create((Get-ShellFunctionText -Name 'Invoke-DhWork')))
+        function Invoke-SuiteUiWork { param($Owner, $Runspace, $Title, $Message, $ScriptBlock, $ArgumentList, [switch]$ReadOnly, $SiteCode, $SMSProvider, $OnItem) $null = $Owner, $Runspace, $Title, $Message, $ScriptBlock, $ArgumentList, $ReadOnly, $SiteCode, $SMSProvider, $OnItem; $script:SuiteCalled = $true; [PSCustomObject]@{ Result = 'ran'; ConnectFailed = $false } }
+        $window = $null
+        $script:WorkRunspace = [PSCustomObject]@{ RunspaceStateInfo = [PSCustomObject]@{ State = 'Opened' } }
+        $script:SuiteCalled = $false
+        $script:ConnectedToCM = $true
+        $global:Prefs = @{ SiteCode = ''; SMSProvider = 'prov.example' }
+        try {
+            $w = Invoke-DhWork -Title 'T' -Message 'M' -ScriptBlock { }
+            $w.Error | Should -Match 'not set'
+            $w.ConnectFailed | Should -BeTrue
+            $script:SuiteCalled | Should -BeFalse
+            $script:ConnectedToCM | Should -BeFalse
+            $global:Prefs = @{ SiteCode = 'ABC'; SMSProvider = 'prov.example' }
+            (Invoke-DhWork -Title 'T' -Message 'M' -ScriptBlock { }).Result | Should -Be 'ran'
+            $script:SuiteCalled | Should -BeTrue
+        }
+        finally { Remove-Variable -Name Prefs -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'does not accept the result of a connect that the user cancelled' {
+        . ([scriptblock]::Create((Get-ShellFunctionText -Name 'Connect-IfNeeded')))
+        function Add-LogLine { param($Message) $null = $Message }
+        function Set-StatusText { param($Text) $null = $Text }
+        function Update-FooterSite { }
+        function Invoke-DhWork { param($Owner, [switch]$ReadOnly, $Title, $Message, $ScriptBlock) $null = $Owner, $ReadOnly, $Title, $Message, $ScriptBlock; $script:ConnectWork }
+        $window = $null
+        $global:Prefs = @{ SiteCode = 'ABC'; SMSProvider = 'prov.example' }
+        try {
+            $script:ConnectedToCM = $false
+            $script:ConnectWork = [PSCustomObject]@{ Result = $true; Abandoned = $true }
+            Connect-IfNeeded | Should -BeFalse
+            $script:ConnectedToCM | Should -BeFalse
+            $script:ConnectWork = [PSCustomObject]@{ Result = $true; Abandoned = $false }
+            Connect-IfNeeded | Should -BeTrue
+            $script:ConnectedToCM | Should -BeTrue
+        }
+        finally { Remove-Variable -Name Prefs -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'resets the validation when the site code or the SMS Provider changes' {
+        $m = [regex]::Match($script:ShellText, '(?s)\$applyConnectionChange = \{.*?\r?\n    \}')
+        $m.Success | Should -BeTrue
+        $m.Value | Should -Match 'Reset-ValidationUi'
+        $m.Value | Should -Match 'Disconnect-CMSite'
+    }
+
+    It 'says that every group was sent only when no group failed' {
+        (Get-ShellFunctionText -Name 'Invoke-DhDistribute') | Should -Match 'if \(\$work\.CancelRequested -and \$failed\.Count -eq 0\) \{ Add-LogLine -Message ''Cancel was selected during the last group'
+    }
+
+    It 'reports a dry run that stopped by an error as a failure in both steps' {
+        foreach ($fn in 'Invoke-RolloutStep1', 'Invoke-RolloutStep2') {
+            $text = Get-ShellFunctionText -Name $fn
+            $text | Should -Match 'if \(\$dry\) \{ Set-StatusText -Text \$\(if \(\$stage\.Failed\) \{ ''Dry run stopped by an error' -Because $fn
+        }
+    }
+
+    It 'says that an offset of 0 leaves the deadline unchanged' {
+        $script:ShellText | Should -Match 'Hours from the available time to the deadline, or 0 to leave the deadline unchanged\.'
+        $script:ShellText | Should -Not -Match '0 for no deadline'
     }
 }
