@@ -1,5 +1,21 @@
 # Changelog
 
+## [2026.12.05.0034] - 2026-12-05
+
+## 9 fixes: the connection works with a site saved twice
+
+### Fixed
+
+- Connect when the ConfigMgr console saved one site twice.
+- Keep a drive for the other form of the server name only when confirmed.
+- Name the site server in the connection log line.
+- Reconnect when SUITE_CM_PROVIDER names another server and no provider is given.
+- Refuse a connection to another site than the one asked for.
+- Reconnect when the site drive names another server than the provider.
+- Write the shared site file from one process at a time.
+- Report a save that could not update the shared site file.
+- Retry old site data after a conflict, and keep files already copied.
+
 ## [2026.12.01.0033] - 2026-12-01
 
 ## 24 changes: site work off the window thread, tooltips and fixes
