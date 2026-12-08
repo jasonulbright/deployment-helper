@@ -2197,7 +2197,7 @@ function New-ConnectionPanel {
     if ($global:DhSite.Active) {
         # The launcher chooses the site. A tool that is open keeps its site until it restarts.
         $txtSite.IsReadOnly = $true
-        $txtSite.ToolTip = 'The site is chosen in the AppPackager Suite launcher. Restart this tool after you change it.'
+        $txtSite.ToolTip = 'Change the site in the AppPackager Suite launcher, then restart this tool.'
     }
     [System.Windows.Controls.Grid]::SetRow($txtSite, 0)
     [System.Windows.Controls.Grid]::SetColumn($txtSite, 1)
@@ -2387,7 +2387,7 @@ function New-LoggingPanel {
     $dhRoot = $PSScriptRoot
     $dhSite = $global:DhSite
     $auditTxt.Text = [string]$global:Prefs['DeploymentAuditLogPath']
-    $auditTxt.ToolTip = 'Leave the box empty to use the default place. The line below shows the path in use.'
+    $auditTxt.ToolTip = 'Enter a path, or leave the box empty for the default path shown below.'
     $auditTxt.FontSize = 11
     $auditTxt.FontFamily = 'Cascadia Code, Consolas, Courier New'
     $auditTxt.Height = 32
@@ -2440,7 +2440,7 @@ function New-LoggingPanel {
     [void]$runsRow.Children.Add($runsBtn)
     $runsTxt = New-Object System.Windows.Controls.TextBox
     $runsTxt.Name = 'txtRingRuns'
-    $runsTxt.ToolTip = 'Leave the box empty to use the default place. Use a UNC share for a team.'
+    $runsTxt.ToolTip = 'Enter a UNC share for a team, or leave empty for the default path.'
     $runsTxt.Text = [string]$global:Prefs['RingRunStatePath']
     $runsTxt.FontSize = 11
     $runsTxt.FontFamily = 'Cascadia Code, Consolas, Courier New'
