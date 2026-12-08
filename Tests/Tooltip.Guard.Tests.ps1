@@ -24,7 +24,8 @@ BeforeDiscovery {
             'btnRollout', 'btnRoAdd', 'btnRoImport', 'btnRoLookup', 'btnRoRemove', 'txtRoTemplate', 'txtRoFolder',
             'txtRoLimitServer', 'txtRoLimitWorkstation', 'txtRoLimitTest', 'txtRoTestCollection', 'txtRoRefresh', 'txtRoDelay',
             'txtRoTestDeadline', 'txtRoProdDeadline', 'cboRoNotification', 'chkRoDryRun', 'cboRoRuns', 'btnRoOpenRun',
-            'btnRoPreview', 'btnRoStep1', 'btnRoStep2'
+            'btnRoPreview', 'btnRoStep1', 'btnRoStep2',
+            'dgRingPreview', 'dgRingRuns', 'dgRoRows', 'dgRoPlan', 'txtLog'
         )
         'start-deploymenthelper.ps1' = @('txtFilter', 'btnRefresh', 'btnSelectAll', 'btnSelectNone', 'txtList', 'btnFile', 'btnCheck', 'txtSource')
     }

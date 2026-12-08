@@ -1020,7 +1020,8 @@ function Show-BrowseLoadingDialog {
             <TextBlock x:Name="txtStep" VerticalAlignment="Center" FontSize="13" Text="Connecting..."/>
         </StackPanel>
         <Button x:Name="btnCancel" Grid.Row="1" Content="Cancel" HorizontalAlignment="Right" Margin="0" IsCancel="True"
-                Style="{StaticResource DialogButton}"/>
+                Style="{StaticResource DialogButton}"
+                ToolTip="Stop the load and close the dialog."/>
     </Grid>
 </Controls:MetroWindow>
 '@
@@ -1260,16 +1261,19 @@ function Show-BrowseDialog {
                   RowStyle="{StaticResource GridRowStyle}" CellStyle="{StaticResource GridCellStyle}"
                   ColumnHeaderHeight="28"
                   EnableRowVirtualization="True"
-                  VirtualizingPanel.VirtualizationMode="Recycling"/>
+                  VirtualizingPanel.VirtualizationMode="Recycling"
+                  ToolTip="The items of the site that match the filter text."/>
 
         <TextBlock x:Name="txtStatus" Grid.Row="2" Grid.ColumnSpan="2" FontSize="11" Margin="0,8,0,0"
                    Foreground="{DynamicResource MahApps.Brushes.Gray1}" Text=""/>
 
         <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button x:Name="btnOK"     Content="OK" IsDefault="True"
-                    Style="{StaticResource DialogAccentButton}"/>
+                    Style="{StaticResource DialogAccentButton}"
+                    ToolTip="Use the selected row and close the dialog."/>
             <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True"
-                    Style="{StaticResource DialogButton}"/>
+                    Style="{StaticResource DialogButton}"
+                    ToolTip="Close the dialog without a selection."/>
         </StackPanel>
     </Grid>
 </Controls:MetroWindow>
@@ -2057,7 +2061,7 @@ function Show-DPGroupPickerDialog {
                     Style="{StaticResource DialogButton}" ToolTip="Clear the check of every distribution point group."/>
         </StackPanel>
 
-        <ListBox x:Name="lstGroups" Grid.Row="2" BorderThickness="1" BorderBrush="{DynamicResource MahApps.Brushes.Gray8}">
+        <ListBox x:Name="lstGroups" Grid.Row="2" BorderThickness="1" BorderBrush="{DynamicResource MahApps.Brushes.Gray8}" ToolTip="The distribution point groups of the site, each with a check box.">
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <StackPanel Orientation="Horizontal">
@@ -2071,9 +2075,11 @@ function Show-DPGroupPickerDialog {
 
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button x:Name="btnOK"     Content="OK" IsDefault="True"
-                    Style="{StaticResource DialogAccentButton}"/>
+                    Style="{StaticResource DialogAccentButton}"
+                    ToolTip="Use the checked groups and close the dialog."/>
             <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True"
-                    Style="{StaticResource DialogButton}"/>
+                    Style="{StaticResource DialogButton}"
+                    ToolTip="Close the dialog without a selection."/>
         </StackPanel>
     </Grid>
 </Controls:MetroWindow>
@@ -3215,7 +3221,7 @@ function Show-OptionsDialog {
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <ListBox Grid.Column="0" Grid.Row="0" x:Name="lstNav" BorderThickness="0" Padding="0,8,0,0">
+        <ListBox Grid.Column="0" Grid.Row="0" x:Name="lstNav" BorderThickness="0" Padding="0,8,0,0" ToolTip="The groups of settings, where you select one to show it.">
             <ListBox.ItemContainerStyle>
                 <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                     <Setter Property="Padding" Value="16,10,16,10"/>
@@ -3234,9 +3240,11 @@ function Show-OptionsDialog {
                 BorderBrush="{DynamicResource MahApps.Brushes.Gray8}" BorderThickness="0,1,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="20,12,20,12">
                 <Button x:Name="btnOK"     Content="OK" IsDefault="True"
-                        Style="{StaticResource DialogAccentButton}"/>
+                        Style="{StaticResource DialogAccentButton}"
+                        ToolTip="Save the options and close the dialog."/>
                 <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True"
-                        Style="{StaticResource DialogButton}"/>
+                        Style="{StaticResource DialogButton}"
+                        ToolTip="Close the dialog and discard the changes."/>
             </StackPanel>
         </Border>
     </Grid>
@@ -4085,10 +4093,11 @@ function Show-PlannedUpdatesDialog {
         <DataGrid x:Name="dgUpdates" Grid.Row="1" ColumnHeaderHeight="28" BorderThickness="1" BorderBrush="{DynamicResource MahApps.Brushes.Gray8}"
                   RowStyle="{StaticResource GridRowStyle}" CellStyle="{StaticResource GridCellStyle}"
                   AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True"
-                  SelectionMode="Single" SelectionUnit="FullRow" GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0" FontSize="12">
+                  SelectionMode="Single" SelectionUnit="FullRow" GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0" FontSize="12"
+                  ToolTip="The software updates that the plan lists for each ring.">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Ring" Binding="{Binding Wave}" Width="150"/>
-                <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="40"/>
+                <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="40"><DataGridTextColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource MahApps.Styles.DataGridColumnHeader}"><Setter Property="ToolTip" Value="The sequence number of the update in the plan of the ring."/></Style></DataGridTextColumn.HeaderStyle></DataGridTextColumn>
                 <DataGridTextColumn Header="Article" Binding="{Binding ArticleId}" Width="90"/>
                 <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*"/>
                 <DataGridTextColumn Header="Severity" Binding="{Binding SeverityName}" Width="90"/>
@@ -4096,7 +4105,7 @@ function Show-PlannedUpdatesDialog {
             </DataGrid.Columns>
         </DataGrid>
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="btnClose" Content="Close" IsCancel="True" IsDefault="True" Margin="0" Style="{StaticResource DialogButton}"/>
+            <Button x:Name="btnClose" Content="Close" IsCancel="True" IsDefault="True" Margin="0" Style="{StaticResource DialogButton}" ToolTip="Close the dialog."/>
         </StackPanel>
     </Grid>
 </Controls:MetroWindow>
@@ -4431,7 +4440,8 @@ function Show-RolloutAppDialog {
                   HeadersVisibility="Column" RowHeaderWidth="0" BorderThickness="1"
                   BorderBrush="{DynamicResource MahApps.Brushes.Gray8}"
                   RowStyle="{StaticResource GridRowStyle}" CellStyle="{StaticResource GridCellStyle}"
-                  ColumnHeaderHeight="28" EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                  ColumnHeaderHeight="28" EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                  ToolTip="The applications of the site that match the filter, where you select one or more.">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Name" Binding="{Binding LocalizedDisplayName}" Width="*"/>
                 <DataGridTextColumn Header="Version" Binding="{Binding SoftwareVersion}" Width="110"/>
@@ -4442,7 +4452,7 @@ function Show-RolloutAppDialog {
         <TextBlock x:Name="txtStatus" Grid.Row="2" FontSize="11" Margin="0,8,0,0" Foreground="{DynamicResource MahApps.Brushes.Gray1}" Text=""/>
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button x:Name="btnOK" Content="Add" IsDefault="True" Style="{StaticResource DialogAccentButton}" ToolTip="Add the selected applications to the rollout rows."/>
-            <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True" Style="{StaticResource DialogButton}"/>
+            <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True" Style="{StaticResource DialogButton}" ToolTip="Close the dialog without a selection."/>
         </StackPanel>
     </Grid>
 </Controls:MetroWindow>
@@ -4524,12 +4534,12 @@ function Show-RolloutImportDialog {
         <TextBox x:Name="txtList" Grid.Row="1" AcceptsReturn="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                  FontFamily="Cascadia Code, Consolas, Courier New" FontSize="12" ToolTip="Paste the list here."/>
         <TextBlock x:Name="txtSource" Grid.Row="2" TextWrapping="Wrap" FontSize="11" Margin="0,8,0,0" MaxHeight="64"
-                   ToolTip="Where the rows of Check Results came from: the tool, the site, the file and the age of the data."/>
+                   ToolTip="The source of the rows from Check Results, with the age of the data."/>
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="btnFile" Content="Load File..." Style="{StaticResource DialogButton}" ToolTip="Read a CSV or text file into the box."/>
+            <Button x:Name="btnFile" Content="Load File..." Style="{StaticResource DialogButton}" ToolTip="Load a CSV or text file into the box."/>
             <Button x:Name="btnCheck" Content="Check Results" Style="{StaticResource DialogButton}" ToolTip="Fill the box with the updates that Check ConfigMgr found in App Packager."/>
             <Button x:Name="btnOK" Content="Import" IsDefault="True" Style="{StaticResource DialogAccentButton}" ToolTip="Add the rows of the list in the box to the rollout rows."/>
-            <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True" Style="{StaticResource DialogButton}"/>
+            <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True" Style="{StaticResource DialogButton}" ToolTip="Close the dialog and do not import the list."/>
         </StackPanel>
     </Grid>
 </Controls:MetroWindow>
