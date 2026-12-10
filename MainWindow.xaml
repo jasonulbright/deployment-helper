@@ -291,6 +291,9 @@
                 <StackPanel x:Name="pnlApplyTemplate" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
                     <TextBlock Text="Apply Template:" Style="{StaticResource FormLabelStyle}" Margin="0,0,8,0"/>
                     <ComboBox x:Name="cboApplyTemplate" Width="220" Height="26" FontSize="12" VerticalContentAlignment="Center" ToolTip="Select a saved template to fill the form with its settings."/>
+                    <Button x:Name="btnFailedDevices" Content="Failed Devices..." Margin="12,0,0,0" MinWidth="132"
+                            Style="{StaticResource InlineButtonStyle}"
+                            ToolTip="List and export devices with errors for an application deployment."/>
                 </StackPanel>
                 <StackPanel>
                     <TextBlock x:Name="txtModuleHeader" Text="Apps Deployment" FontSize="18" FontWeight="SemiBold"/>

@@ -618,6 +618,7 @@ Install-TitleBarDragFallback -Window $window
 $toggleTheme        = $window.FindName('toggleTheme')
 $txtThemeLabel      = $window.FindName('txtThemeLabel')
 $btnApps            = $window.FindName('btnApps')
+$btnFailedDevices   = $window.FindName('btnFailedDevices')
 $btnPackages        = $window.FindName('btnPackages')
 $btnTaskSequences   = $window.FindName('btnTaskSequences')
 $btnSUG             = $window.FindName('btnSUG')
@@ -3318,6 +3319,7 @@ $script:SetCurrentType = {
     $ringPane.Visibility         = [System.Windows.Visibility]::Collapsed
     $rolloutPane.Visibility      = [System.Windows.Visibility]::Collapsed
     $pnlApplyTemplate.Visibility = [System.Windows.Visibility]::Visible
+    $btnFailedDevices.Visibility = if ($Type -eq 'Apps') { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $meta = $script:TypeMeta[$Type]
     $txtModuleHeader.Text    = $meta.Header
     $txtModuleSubheader.Text = $meta.Subheader
@@ -4886,7 +4888,179 @@ $btnRoOpenRun.Add_Click({
 # =============================================================================
 # Wire handlers
 # =============================================================================
+function Show-FailedApplicationDeploymentDevicesDialog {
+    param([Parameter(Mandatory)]$Owner)
+
+    $dlgXaml = @'
+<Controls:MetroWindow
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:Controls="clr-namespace:MahApps.Metro.Controls;assembly=MahApps.Metro"
+    Title="Failed Devices"
+    Width="1040" Height="680"
+    MinWidth="760" MinHeight="500"
+    WindowStartupLocation="CenterOwner"
+    TitleCharacterCasing="Normal"
+    ShowIconOnTitleBar="False"
+    GlowBrush="{DynamicResource MahApps.Brushes.Accent}"
+    BorderThickness="1">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/MahApps.Metro;component/Styles/Controls.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/MahApps.Metro;component/Styles/Fonts.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/MahApps.Metro;component/Styles/Themes/Dark.Steel.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <!--SHARED_STYLES-->
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid Margin="16,12,16,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DataGrid x:Name="dgDeployments" Grid.Row="0"
+                  AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True"
+                  SelectionMode="Single" SelectionUnit="FullRow" GridLinesVisibility="Horizontal"
+                  HeadersVisibility="Column" RowHeaderWidth="0" BorderThickness="1"
+                  BorderBrush="{DynamicResource MahApps.Brushes.Gray8}"
+                  RowStyle="{StaticResource GridRowStyle}" CellStyle="{StaticResource GridCellStyle}" ColumnHeaderHeight="28">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Application" Binding="{Binding Application}" Width="*"/>
+                <DataGridTextColumn Header="Collection" Binding="{Binding Collection}" Width="*"/>
+                <DataGridTextColumn Header="Purpose" Binding="{Binding Purpose}" Width="100"/>
+                <DataGridTextColumn Header="Failed Devices" Binding="{Binding FailedDevices}" Width="110"/>
+                <DataGridTextColumn Header="Assignment ID" Binding="{Binding AssignmentID}" Width="110"/>
+            </DataGrid.Columns>
+        </DataGrid>
+        <TextBlock x:Name="txtStatus" Grid.Row="1" FontSize="11" Margin="0,8,0,8"
+                   Foreground="{DynamicResource MahApps.Brushes.Gray1}" Text="Select a deployment to list failed devices."/>
+        <DataGrid x:Name="dgDevices" Grid.Row="2"
+                  AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True"
+                  SelectionMode="Single" SelectionUnit="FullRow" GridLinesVisibility="Horizontal"
+                  HeadersVisibility="Column" RowHeaderWidth="0" BorderThickness="1"
+                  BorderBrush="{DynamicResource MahApps.Brushes.Gray8}"
+                  RowStyle="{StaticResource GridRowStyle}" CellStyle="{StaticResource GridCellStyle}" ColumnHeaderHeight="28">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Device" Binding="{Binding MachineName}" Width="*"/>
+                <DataGridTextColumn Header="User" Binding="{Binding UserName}" Width="*"/>
+                <DataGridTextColumn Header="Deployment Type" Binding="{Binding DeploymentType}" Width="*"/>
+                <DataGridTextColumn Header="Failure" Binding="{Binding Failure}" Width="170"/>
+                <DataGridTextColumn Header="Error Code" Binding="{Binding ErrorCodeHex}" Width="110"/>
+                <DataGridTextColumn Header="Started" Binding="{Binding StartTime}" Width="160"/>
+            </DataGrid.Columns>
+        </DataGrid>
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <Button x:Name="btnRefresh" DockPanel.Dock="Left" Content="Refresh Deployments" Margin="0"
+                    Style="{StaticResource DialogButton}" ToolTip="Reload deployments with failed device status from the site."/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="btnExport" Content="Export CSV..." IsEnabled="False" Margin="0,0,8,0"
+                        Style="{StaticResource DialogAccentButton}" ToolTip="Save the selected deployment's failed devices to CSV."/>
+                <Button x:Name="btnClose" Content="Close" IsCancel="True" Margin="0"
+                        Style="{StaticResource DialogButton}" ToolTip="Close this list."/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Controls:MetroWindow>
+'@
+
+    [xml]$xml = $dlgXaml.Replace($script:SharedStyleMarker, (Get-SharedStyleXaml))
+    $reader = New-Object System.Xml.XmlNodeReader $xml
+    $dlg = [System.Windows.Markup.XamlReader]::Load($reader)
+    Install-TitleBarDragFallback -Window $dlg
+    $dlg.Owner = $Owner
+    Set-DialogTheme -Dialog $dlg
+
+    $dgDeployments = $dlg.FindName('dgDeployments')
+    $dgDevices = $dlg.FindName('dgDevices')
+    $txtStatus = $dlg.FindName('txtStatus')
+    $btnRefresh = $dlg.FindName('btnRefresh')
+    $btnExport = $dlg.FindName('btnExport')
+    $btnClose = $dlg.FindName('btnClose')
+    $state = @{ Devices = @() }
+
+    $loadDevices = {
+        $deployment = $dgDeployments.SelectedItem
+        $dgDevices.ItemsSource = @()
+        $state.Devices = @()
+        $btnExport.IsEnabled = $false
+        if (-not $deployment) {
+            $txtStatus.Text = 'Select a deployment to list failed devices.'
+            return
+        }
+        $work = Invoke-DhWork -Title 'Failed Devices' -Message 'Reading failed devices from the site...' -ReadOnly -Owner $dlg `
+            -ArgumentList @([string]$deployment.AssignmentUniqueID) -ScriptBlock {
+                param($State, $AssignmentUniqueID)
+                Invoke-DhFailedApplicationDeploymentDevicesWorker -State $State -AssignmentUniqueID $AssignmentUniqueID
+            }
+        if ($work.Abandoned -or $work.CancelRequested) {
+            $txtStatus.Text = 'Failed device read cancelled.'
+            return
+        }
+        if ($work.Error) {
+            $txtStatus.Text = Get-DhWorkErrorText -Work $work -Fallback 'Failed devices could not be read. See the log file.'
+            return
+        }
+        $state.Devices = @($work.Result)
+        $dgDevices.ItemsSource = $state.Devices
+        $state.DeviceCount = Get-DhUniqueMachineCount -Rows $state.Devices
+        $txtStatus.Text = if ($state.Devices.Count -eq 0) { 'No failed device records were returned for this deployment.' } else { '{0} failed record(s) across {1} device(s).' -f $state.Devices.Count, $state.DeviceCount }
+        $btnExport.IsEnabled = $state.Devices.Count -gt 0
+    }
+
+    $loadDeployments = {
+        $dgDeployments.ItemsSource = @()
+        $dgDevices.ItemsSource = @()
+        $state.Devices = @()
+        $btnExport.IsEnabled = $false
+        $work = Invoke-DhWork -Title 'Failed Devices' -Message 'Reading deployments with failed status from the site...' -ReadOnly -Owner $dlg `
+            -ScriptBlock {
+                param($State)
+                Invoke-DhFailedApplicationDeploymentListWorker -State $State
+            }
+        if ($work.Abandoned -or $work.CancelRequested) {
+            $txtStatus.Text = 'Failed deployment read cancelled.'
+            return
+        }
+        if ($work.Error) {
+            $txtStatus.Text = Get-DhWorkErrorText -Work $work -Fallback 'Failed deployments could not be read. See the log file.'
+            return
+        }
+        $dgDeployments.ItemsSource = @($work.Result)
+        $txtStatus.Text = if (@($work.Result).Count -eq 0) { 'No application deployments with failed devices were found.' } else { 'Select a deployment to list failed devices.' }
+    }
+
+    $dgDeployments.Add_SelectionChanged({ & $loadDevices })
+    $btnRefresh.Add_Click({ & $loadDeployments })
+    $btnExport.Add_Click({
+        if ($state.Devices.Count -eq 0) { return }
+        $deployment = $dgDeployments.SelectedItem
+        $safeName = ([string]$deployment.Application -replace '[^A-Za-z0-9._-]+', '-')
+        $dlgSave = New-Object System.Windows.Forms.SaveFileDialog
+        $dlgSave.Title = 'Export Failed Devices as CSV'
+        $dlgSave.Filter = 'CSV files (*.csv)|*.csv'
+        $dlgSave.FileName = ('failed-devices-{0}-{1}.csv' -f $safeName, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        if ($dlgSave.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            try {
+                Export-DhFailedApplicationDeploymentDevicesCsv -Records $state.Devices -OutputPath $dlgSave.FileName
+                Add-LogLine -Message ('Exported failed devices CSV: {0}' -f $dlgSave.FileName)
+                $txtStatus.Text = ('Exported {0} failed record(s) across {1} device(s).' -f $state.Devices.Count, $state.DeviceCount)
+            }
+            catch {
+                $message = Get-UserErrorText -ErrorRecord $_ -Fallback 'The CSV file could not be written.'
+                [void](Show-ThemedMessage -Owner $dlg -Title 'Export Failed Devices' -Message $message -Buttons OK -Icon Error)
+            }
+        }
+    })
+    $btnClose.Add_Click({ $dlg.Close() })
+    $dlg.Add_Loaded({ & $loadDeployments })
+    [void]$dlg.ShowDialog()
+}
+
 $btnApps.Add_Click({          & $script:SetCurrentType 'Apps' })
+$btnFailedDevices.Add_Click({ Show-FailedApplicationDeploymentDevicesDialog -Owner $window })
 $btnPackages.Add_Click({      & $script:SetCurrentType 'Packages' })
 $btnTaskSequences.Add_Click({ & $script:SetCurrentType 'TaskSequences' })
 $btnSUG.Add_Click({           & $script:SetCurrentType 'SUG' })

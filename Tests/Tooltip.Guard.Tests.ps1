@@ -10,7 +10,7 @@ BeforeDiscovery {
     $script:TtAudited = @{
         'MainWindow.xaml'            = @(
             'toggleTheme', 'btnApps', 'btnPackages', 'btnTaskSequences', 'btnSUG', 'btnRings', 'btnOptions',
-            'cboApplyTemplate', 'txtTargetName', 'btnBrowseTarget', 'cboProgram', 'txtCollection', 'btnBrowseCollection',
+            'cboApplyTemplate', 'btnFailedDevices', 'txtTargetName', 'btnBrowseTarget', 'cboProgram', 'txtCollection', 'btnBrowseCollection',
             'radAvailable', 'radRequired', 'dtpAvailable', 'dtpDeadline', 'cboNotification', 'radLocalTime', 'radUtc',
             'btnDPPicker', 'btnDistributeContent',
             'chkOverrideSW', 'chkRebootOutSW', 'chkMetered',
