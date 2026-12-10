@@ -2584,7 +2584,7 @@ function Get-DhFailedApplicationDeploymentDevices {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$AssignmentUniqueID)
 
-    $escapedId = $AssignmentUniqueID.Replace("'", "''")
+    $escapedId = $AssignmentUniqueID.Replace('\', '\\').Replace("'", "\'")
     $query = "SELECT AssignmentID, AssignmentUniqueID, AppName, CollectionID, CollectionName, DeploymentIntent, DTName, EnforcementState, ErrorCode, MachineName, StartTime, UserName FROM SMS_AppDeploymentErrorAssetDetails WHERE AssignmentUniqueID = '$escapedId'"
     $rows = @(Invoke-CMWmiQuery -Query $query -Option Fast -ErrorAction Stop)
     foreach ($row in $rows) {
@@ -2610,6 +2610,18 @@ function Get-DhFailedApplicationDeploymentDevices {
             AssignmentUniqueID = [string]$row.AssignmentUniqueID
         }
     }
+}
+
+function Get-DhUniqueMachineCount {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows)
+
+    $machines = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in $Rows) {
+        $machineName = [string]$row.MachineName
+        if (-not [string]::IsNullOrWhiteSpace($machineName)) { [void]$machines.Add($machineName) }
+    }
+    return $machines.Count
 }
 
 function Export-DhFailedApplicationDeploymentDevicesCsv {
@@ -2646,8 +2658,84 @@ function Export-DhFailedApplicationDeploymentDevicesCsv {
 
     if ($Records.Count -eq 0) { throw 'There are no failed devices to export.' }
     $columns = @('Application', 'Collection', 'CollectionID', 'MachineName', 'UserName', 'DeploymentType', 'Failure', 'EnforcementState', 'ErrorCode', 'ErrorCodeHex', 'StartTime', 'AssignmentID', 'AssignmentUniqueID')
-    $Records | Select-Object -Property $columns | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Encoding UTF8
+    $textColumns = @('Application', 'Collection', 'CollectionID', 'MachineName', 'UserName', 'DeploymentType', 'Failure', 'ErrorCodeHex', 'AssignmentUniqueID')
+    $safeRecords = foreach ($record in $Records) {
+        $values = [ordered]@{}
+        foreach ($column in $columns) {
+            $value = $record.PSObject.Properties[$column].Value
+            if ($column -in $textColumns -and ([string]$value -match '^[\x00-\x20]*[=+@-]' -or [string]$value -match '^[\t\r\n]')) {
+                $value = "'$value"
+            }
+            $values[$column] = $value
+        }
+        [PSCustomObject]$values
+    }
+    $safeRecords | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Encoding UTF8
     Write-Log ("Exported failed application deployment devices CSV to {0}" -f $OutputPath)
+}
+
+function Invoke-DhFailedApplicationDeploymentListWorker {
+    <#
+    .SYNOPSIS
+        Runs the failed-application deployment list worker.
+
+    .DESCRIPTION
+        Stores the deployment list in the shared worker result state.
+
+    .PARAMETER State
+        The shared state hashtable provided by Invoke-SuiteUiWork.
+
+    .EXAMPLE
+        Invoke-DhFailedApplicationDeploymentListWorker -State $State
+
+    .INPUTS
+        System.Collections.IDictionary.
+
+    .OUTPUTS
+        None. The function sets State['Result'].
+
+    .NOTES
+        Version: 1.0.20261210.1
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$State)
+
+    $State['Result'] = @(Get-DhFailedApplicationDeploymentList)
+}
+
+function Invoke-DhFailedApplicationDeploymentDevicesWorker {
+    <#
+    .SYNOPSIS
+        Runs the failed-device detail worker for one deployment.
+
+    .DESCRIPTION
+        Stores the selected deployment's failed-device records in the shared worker result state.
+
+    .PARAMETER State
+        The shared state hashtable provided by Invoke-SuiteUiWork.
+
+    .PARAMETER AssignmentUniqueID
+        The selected application's deployment assignment unique ID.
+
+    .EXAMPLE
+        Invoke-DhFailedApplicationDeploymentDevicesWorker -State $State -AssignmentUniqueID $id
+
+    .INPUTS
+        System.Collections.IDictionary.
+
+    .OUTPUTS
+        None. The function sets State['Result'].
+
+    .NOTES
+        Version: 1.0.20261210.1
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$State,
+        [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$AssignmentUniqueID
+    )
+
+    $State['Result'] = @(Get-DhFailedApplicationDeploymentDevices -AssignmentUniqueID $AssignmentUniqueID)
 }
 
 function ConvertTo-RingSummary {

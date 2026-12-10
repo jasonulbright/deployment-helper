@@ -555,12 +555,40 @@ Describe 'Failed application deployment devices' {
         }
     }
 
+    It 'Counts machine names without case sensitivity' {
+        $rows = @(
+            [PSCustomObject]@{ MachineName = 'PC01' }
+            [PSCustomObject]@{ MachineName = 'pc01' }
+            [PSCustomObject]@{ MachineName = 'PC02' }
+            [PSCustomObject]@{ MachineName = '' }
+        )
+
+        Get-DhUniqueMachineCount -Rows $rows | Should -Be 2
+    }
+
     It 'Escapes quotes in the assignment unique ID before querying' {
         Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon { @() }
-        $null = @(Get-DhFailedApplicationDeploymentDevices -AssignmentUniqueID "ScopeId_ABC/Assignment_'22")
+        $null = @(Get-DhFailedApplicationDeploymentDevices -AssignmentUniqueID "ScopeId_ABC/Assignment_\'22")
         Should -Invoke Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter {
-            $Query -match "AssignmentUniqueID = 'ScopeId_ABC/Assignment_''22'"
+            $Query -eq "SELECT AssignmentID, AssignmentUniqueID, AppName, CollectionID, CollectionName, DeploymentIntent, DTName, EnforcementState, ErrorCode, MachineName, StartTime, UserName FROM SMS_AppDeploymentErrorAssetDetails WHERE AssignmentUniqueID = 'ScopeId_ABC/Assignment_\\\'22'"
         }
+    }
+
+    It 'Escapes formula-prefixed site text in CSV cells' {
+        $records = @([PSCustomObject]@{
+            Application = '=HYPERLINK("https://example.invalid")'; Collection = "`t=HYPERLINK(`"https://example.invalid`")"; CollectionID = 'ABC00022'; MachineName = "`t"; UserName = 'CONTOSO\user'
+            DeploymentType = 'Install'; Failure = '+SUM(1,1)'; EnforcementState = 6; ErrorCode = [uint32]2147500037; ErrorCodeHex = '0x80004005'
+            StartTime = [datetime]'2026-12-09T10:00:00'; AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'
+        })
+        $path = Join-Path $TestDrive 'failed-devices-formula.csv'
+
+        Export-DhFailedApplicationDeploymentDevicesCsv -Records $records -OutputPath $path
+
+        $csv = @(Import-Csv -LiteralPath $path)
+        $csv[0].Application | Should -Be "'=HYPERLINK(`"https://example.invalid`")"
+        $csv[0].Collection | Should -Be "'`t=HYPERLINK(`"https://example.invalid`")"
+        $csv[0].MachineName | Should -Be "'`t"
+        $csv[0].Failure | Should -Be "'+SUM(1,1)"
     }
 
     It 'Exports failed-device fields to CSV and rejects an empty export' {
@@ -578,6 +606,56 @@ Describe 'Failed application deployment devices' {
         $csv[0].MachineName | Should -Be 'PC01'
         $csv[0].ErrorCodeHex | Should -Be '0x80004005'
         { Export-DhFailedApplicationDeploymentDevicesCsv -Records @() -OutputPath $path } | Should -Throw 'There are no failed devices to export.'
+    }
+}
+
+Describe 'Failed application deployment UI worker callbacks' {
+    BeforeAll {
+        $script:FailedDeviceShellPath = Join-Path $PSScriptRoot '..\start-deploymenthelper.ps1'
+        $script:FailedDeviceShellAst = [System.Management.Automation.Language.Parser]::ParseFile($script:FailedDeviceShellPath, [ref]$null, [ref]$null)
+        $script:FailedDeviceDialogAst = $script:FailedDeviceShellAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Show-FailedApplicationDeploymentDevicesDialog'
+        }, $true)
+        if (-not $script:FailedDeviceDialogAst) { throw 'Failed application deployment dialog function was not found.' }
+        $script:FailedDeviceWorkerCommands = @($script:FailedDeviceDialogAst.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-DhWork'
+        }, $true))
+        if ($script:FailedDeviceWorkerCommands.Count -ne 2) { throw 'Expected two failed-application deployment worker calls.' }
+    }
+
+    It 'Passes the worker state to each callback and the assignment ID to the details callback' {
+        $blocks = @($script:FailedDeviceWorkerCommands | ForEach-Object { @($_.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.ScriptBlockExpressionAst] })[0].Extent.Text })
+        $blocks[0] | Should -Match 'param\(\$State,\s*\$AssignmentUniqueID\)'
+        $blocks[0] | Should -Match 'Invoke-DhFailedApplicationDeploymentDevicesWorker -State \$State -AssignmentUniqueID \$AssignmentUniqueID'
+        $blocks[1] | Should -Match 'param\(\$State\)'
+        $blocks[1] | Should -Match 'Invoke-DhFailedApplicationDeploymentListWorker -State \$State'
+    }
+
+    It 'Stores the deployment list in the worker result state' {
+        Mock Get-DhFailedApplicationDeploymentList -ModuleName DeploymentHelperCommon { @([PSCustomObject]@{ AssignmentID = 22 }) }
+        $state = @{}
+
+        Invoke-DhFailedApplicationDeploymentListWorker -State $state
+
+        @($state['Result']) | Should -HaveCount 1
+        $state['Result'][0].AssignmentID | Should -Be 22
+        Should -Invoke Get-DhFailedApplicationDeploymentList -ModuleName DeploymentHelperCommon -Times 1 -Exactly
+    }
+
+    It 'Stores detail records for the assignment ID passed by the worker' {
+        Mock Get-DhFailedApplicationDeploymentDevices -ModuleName DeploymentHelperCommon {
+            @([PSCustomObject]@{ MachineName = 'PC01'; AssignmentUniqueID = $AssignmentUniqueID })
+        }
+        $state = @{}
+
+        Invoke-DhFailedApplicationDeploymentDevicesWorker -State $state -AssignmentUniqueID 'ScopeId_ABC/Assignment_22'
+
+        @($state['Result']) | Should -HaveCount 1
+        $state['Result'][0].MachineName | Should -Be 'PC01'
+        $state['Result'][0].AssignmentUniqueID | Should -Be 'ScopeId_ABC/Assignment_22'
+        Should -Invoke Get-DhFailedApplicationDeploymentDevices -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter { $AssignmentUniqueID -eq 'ScopeId_ABC/Assignment_22' }
     }
 }
 

@@ -4992,16 +4992,21 @@ function Show-FailedApplicationDeploymentDevicesDialog {
         }
         $work = Invoke-DhWork -Title 'Failed Devices' -Message 'Reading failed devices from the site...' -ReadOnly -Owner $dlg `
             -ArgumentList @([string]$deployment.AssignmentUniqueID) -ScriptBlock {
-                param($AssignmentUniqueID)
-                Get-DhFailedApplicationDeploymentDevices -AssignmentUniqueID $AssignmentUniqueID
+                param($State, $AssignmentUniqueID)
+                Invoke-DhFailedApplicationDeploymentDevicesWorker -State $State -AssignmentUniqueID $AssignmentUniqueID
             }
+        if ($work.Abandoned -or $work.CancelRequested) {
+            $txtStatus.Text = 'Failed device read cancelled.'
+            return
+        }
         if ($work.Error) {
             $txtStatus.Text = Get-DhWorkErrorText -Work $work -Fallback 'Failed devices could not be read. See the log file.'
             return
         }
         $state.Devices = @($work.Result)
         $dgDevices.ItemsSource = $state.Devices
-        $txtStatus.Text = if ($state.Devices.Count -eq 0) { 'No failed device records were returned for this deployment.' } else { '{0} failed device(s).' -f $state.Devices.Count }
+        $state.DeviceCount = Get-DhUniqueMachineCount -Rows $state.Devices
+        $txtStatus.Text = if ($state.Devices.Count -eq 0) { 'No failed device records were returned for this deployment.' } else { '{0} failed record(s) across {1} device(s).' -f $state.Devices.Count, $state.DeviceCount }
         $btnExport.IsEnabled = $state.Devices.Count -gt 0
     }
 
@@ -5011,7 +5016,14 @@ function Show-FailedApplicationDeploymentDevicesDialog {
         $state.Devices = @()
         $btnExport.IsEnabled = $false
         $work = Invoke-DhWork -Title 'Failed Devices' -Message 'Reading deployments with failed status from the site...' -ReadOnly -Owner $dlg `
-            -ScriptBlock { Get-DhFailedApplicationDeploymentList }
+            -ScriptBlock {
+                param($State)
+                Invoke-DhFailedApplicationDeploymentListWorker -State $State
+            }
+        if ($work.Abandoned -or $work.CancelRequested) {
+            $txtStatus.Text = 'Failed deployment read cancelled.'
+            return
+        }
         if ($work.Error) {
             $txtStatus.Text = Get-DhWorkErrorText -Work $work -Fallback 'Failed deployments could not be read. See the log file.'
             return
@@ -5034,7 +5046,7 @@ function Show-FailedApplicationDeploymentDevicesDialog {
             try {
                 Export-DhFailedApplicationDeploymentDevicesCsv -Records $state.Devices -OutputPath $dlgSave.FileName
                 Add-LogLine -Message ('Exported failed devices CSV: {0}' -f $dlgSave.FileName)
-                $txtStatus.Text = ('Exported {0} failed device(s).' -f $state.Devices.Count)
+                $txtStatus.Text = ('Exported {0} failed record(s) across {1} device(s).' -f $state.Devices.Count, $state.DeviceCount)
             }
             catch {
                 $message = Get-UserErrorText -ErrorRecord $_ -Fallback 'The CSV file could not be written.'
