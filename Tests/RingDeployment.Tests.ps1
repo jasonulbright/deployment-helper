@@ -12,7 +12,7 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'CMStubs.ps1')
-    Set-CMTestStub -Name 'Get-CMCollection', 'Get-CMDeployment', 'New-CMSchedule', 'New-CMApplicationDeployment',
+    Set-CMTestStub -Name 'Get-CMCollection', 'Get-CMDeployment', 'Invoke-CMWmiQuery', 'New-CMSchedule', 'New-CMApplicationDeployment',
         'New-CMSoftwareUpdateDeployment', 'New-CMPackageDeployment', 'New-CMTaskSequenceDeployment',
         'Get-CMApplicationDeployment', 'Get-CMPackageDeployment', 'Get-CMTaskSequenceDeployment', 'Get-CMUpdateGroupDeployment',
         'Get-CMApplication', 'Get-CMPackage', 'Get-CMTaskSequence', 'Get-CMSoftwareUpdateGroup'
@@ -491,6 +491,93 @@ Describe 'Get-RingDeploymentSummary' {
         Mock Get-CMDeployment -ModuleName DeploymentHelperCommon { throw 'should not run' }
         (Get-RingDeploymentSummary -DeploymentId '').Error | Should -Match 'No deployment ID'
         Should -Invoke Get-CMDeployment -ModuleName DeploymentHelperCommon -Times 0 -Exactly
+    }
+}
+
+Describe 'Failed application deployment devices' {
+    It 'Lists failed deployments and maps their purpose and count' {
+        Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon {
+            if ($Query -like '*SMS_AppDeploymentErrorAssetDetails*') {
+                @(
+                    [PSCustomObject]@{ AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; MachineName = 'PC01' }
+                    [PSCustomObject]@{ AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; MachineName = 'PC01' }
+                    [PSCustomObject]@{ AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; MachineName = 'PC02' }
+                    [PSCustomObject]@{ AssignmentUniqueID = 'ScopeId_ABC/Assignment_23'; MachineName = 'PC03' }
+                )
+            } else {
+                @(
+                    [PSCustomObject]@{ AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; AppName = 'Tool'; CollectionID = 'ABC00022'; CollectionName = 'Pilot'; DeploymentIntent = 1; Total = 3 }
+                    [PSCustomObject]@{ AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; AppName = 'Tool'; CollectionID = 'ABC00022'; CollectionName = 'Pilot'; DeploymentIntent = 1; Total = 1 }
+                    [PSCustomObject]@{ AssignmentID = 23; AssignmentUniqueID = 'ScopeId_ABC/Assignment_23'; AppName = 'Tool'; CollectionID = 'ABC00023'; CollectionName = 'Broad'; DeploymentIntent = 2; Total = 1 }
+                )
+            }
+        }
+
+        $rows = @(Get-DhFailedApplicationDeploymentList)
+
+        $rows | Should -HaveCount 2
+        $rows[0].Application | Should -Be 'Tool'
+        $rows[0].Purpose | Should -Be 'Available'
+        $rows[0].FailedDevices | Should -Be 1
+        $rows[1].Purpose | Should -Be 'Required'
+        $rows[1].FailedDevices | Should -Be 2
+        Should -Invoke Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -Times 2 -Exactly
+        Should -Invoke Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter {
+            $Query -eq 'SELECT AssignmentID, AssignmentUniqueID, AppName, CollectionID, CollectionName, DeploymentIntent, Total FROM SMS_AppDeploymentStatus WHERE StatusType = 5' -and $Option -eq 'Fast'
+        }
+        Should -Invoke Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter {
+            $Query -eq 'SELECT AssignmentUniqueID, MachineName FROM SMS_AppDeploymentErrorAssetDetails' -and $Option -eq 'Fast'
+        }
+    }
+
+    It 'Returns an empty list when no deployment has failed devices' {
+        Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon { @() }
+        @(Get-DhFailedApplicationDeploymentList) | Should -HaveCount 0
+        Should -Invoke Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -Times 1 -Exactly
+    }
+
+    It 'Returns error asset details for the selected assignment' {
+        Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon {
+            @([PSCustomObject]@{
+                AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; AppName = 'Tool'; CollectionID = 'ABC00022'; CollectionName = 'Pilot'
+                DTName = 'Install'; EnforcementState = 6; ErrorCode = [uint32]2147500037; MachineName = 'PC01'; StartTime = [datetime]'2026-12-09T10:00:00'; UserName = 'CONTOSO\user'
+            })
+        }
+
+        $rows = @(Get-DhFailedApplicationDeploymentDevices -AssignmentUniqueID 'ScopeId_ABC/Assignment_22')
+
+        $rows | Should -HaveCount 1
+        $rows[0].MachineName | Should -Be 'PC01'
+        $rows[0].Failure | Should -Be 'General failure'
+        $rows[0].ErrorCodeHex | Should -Be '0x80004005'
+        Should -Invoke Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter {
+            $Query -match "FROM SMS_AppDeploymentErrorAssetDetails WHERE AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'"
+        }
+    }
+
+    It 'Escapes quotes in the assignment unique ID before querying' {
+        Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon { @() }
+        $null = @(Get-DhFailedApplicationDeploymentDevices -AssignmentUniqueID "ScopeId_ABC/Assignment_'22")
+        Should -Invoke Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter {
+            $Query -match "AssignmentUniqueID = 'ScopeId_ABC/Assignment_''22'"
+        }
+    }
+
+    It 'Exports failed-device fields to CSV and rejects an empty export' {
+        $records = @([PSCustomObject]@{
+            Application = 'Tool'; Collection = 'Pilot'; CollectionID = 'ABC00022'; MachineName = 'PC01'; UserName = 'CONTOSO\user'
+            DeploymentType = 'Install'; Failure = 'General failure'; EnforcementState = 6; ErrorCode = [uint32]2147500037; ErrorCodeHex = '0x80004005'
+            StartTime = [datetime]'2026-12-09T10:00:00'; AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'
+        })
+        $path = Join-Path $TestDrive 'failed-devices.csv'
+
+        Export-DhFailedApplicationDeploymentDevicesCsv -Records $records -OutputPath $path
+
+        $csv = @(Import-Csv -LiteralPath $path)
+        $csv | Should -HaveCount 1
+        $csv[0].MachineName | Should -Be 'PC01'
+        $csv[0].ErrorCodeHex | Should -Be '0x80004005'
+        { Export-DhFailedApplicationDeploymentDevicesCsv -Records @() -OutputPath $path } | Should -Throw 'There are no failed devices to export.'
     }
 }
 

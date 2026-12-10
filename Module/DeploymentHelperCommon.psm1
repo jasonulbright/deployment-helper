@@ -2483,6 +2483,173 @@ function Get-RingDeploymentSummary {
     return ConvertTo-RingSummary -Deployment $d[0]
 }
 
+function Get-DhFailedApplicationDeploymentList {
+    <#
+    .SYNOPSIS
+        Returns application deployments that have failed devices.
+
+    .DESCRIPTION
+        Reads failed-status summaries and counts unique devices from error
+        asset records. It does not change the deployment or any device.
+
+    .EXAMPLE
+        Get-DhFailedApplicationDeploymentList
+
+    .INPUTS
+        None.
+
+    .OUTPUTS
+        System.Management.Automation.PSCustomObject. One row per application
+        deployment with AssignmentID, AssignmentUniqueID, Application,
+        Collection, CollectionID, Purpose, and FailedDevices.
+
+    .NOTES
+        Version: 1.0.20261210.0
+    #>
+    [CmdletBinding()]
+    param()
+
+    $query = 'SELECT AssignmentID, AssignmentUniqueID, AppName, CollectionID, CollectionName, DeploymentIntent, Total FROM SMS_AppDeploymentStatus WHERE StatusType = 5'
+    $rows = @(Invoke-CMWmiQuery -Query $query -Option Fast -ErrorAction Stop)
+    if ($rows.Count -eq 0) { return @() }
+
+    # The status summary is keyed by deployment type and enforcement state.
+    # Count unique machines from the asset records so a device with more than
+    # one failed deployment type is counted once for its application deployment.
+    $deviceQuery = 'SELECT AssignmentUniqueID, MachineName FROM SMS_AppDeploymentErrorAssetDetails'
+    $deviceRows = @(Invoke-CMWmiQuery -Query $deviceQuery -Option Fast -ErrorAction Stop)
+    $devicesByAssignment = @{}
+    foreach ($deviceRow in $deviceRows) {
+        $uniqueId = [string]$deviceRow.AssignmentUniqueID
+        $machineName = [string]$deviceRow.MachineName
+        if ([string]::IsNullOrWhiteSpace($uniqueId) -or [string]::IsNullOrWhiteSpace($machineName)) { continue }
+        $key = $uniqueId.ToUpperInvariant()
+        if (-not $devicesByAssignment.ContainsKey($key)) {
+            $devicesByAssignment[$key] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        }
+        [void]$devicesByAssignment[$key].Add($machineName)
+    }
+
+    $byAssignment = @{}
+    foreach ($row in $rows) {
+        $uniqueId = [string]$row.AssignmentUniqueID
+        if ([string]::IsNullOrWhiteSpace($uniqueId)) { continue }
+        $key = $uniqueId.ToUpperInvariant()
+        if ($byAssignment.ContainsKey($key)) {
+            continue
+        }
+        $purpose = switch ([int]$row.DeploymentIntent) {
+            1 { 'Required' }
+            2 { 'Available' }
+            3 { 'Simulate' }
+            default { 'Unknown' }
+        }
+        $byAssignment[$key] = [PSCustomObject][ordered]@{
+            AssignmentID       = [int]$row.AssignmentID
+            AssignmentUniqueID = $uniqueId
+            Application        = [string]$row.AppName
+            Collection         = [string]$row.CollectionName
+            CollectionID       = [string]$row.CollectionID
+            Purpose            = $purpose
+            FailedDevices      = if ($devicesByAssignment.ContainsKey($key)) { $devicesByAssignment[$key].Count } else { 0 }
+        }
+    }
+    return @($byAssignment.Values | Sort-Object Application, Collection, AssignmentID)
+}
+
+function Get-DhFailedApplicationDeploymentDevices {
+    <#
+    .SYNOPSIS
+        Returns failed devices for one application deployment.
+
+    .DESCRIPTION
+        Reads error assets from the SMS Provider by assignment unique ID.
+        It does not trigger a retry or change a device.
+
+    .PARAMETER AssignmentUniqueID
+        The assignment unique ID of one application deployment.
+
+    .EXAMPLE
+        Get-DhFailedApplicationDeploymentDevices -AssignmentUniqueID $deployment.AssignmentUniqueID
+
+    .INPUTS
+        None.
+
+    .OUTPUTS
+        System.Management.Automation.PSCustomObject. One row per failed device.
+
+    .NOTES
+        Version: 1.0.20261210.0
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$AssignmentUniqueID)
+
+    $escapedId = $AssignmentUniqueID.Replace("'", "''")
+    $query = "SELECT AssignmentID, AssignmentUniqueID, AppName, CollectionID, CollectionName, DeploymentIntent, DTName, EnforcementState, ErrorCode, MachineName, StartTime, UserName FROM SMS_AppDeploymentErrorAssetDetails WHERE AssignmentUniqueID = '$escapedId'"
+    $rows = @(Invoke-CMWmiQuery -Query $query -Option Fast -ErrorAction Stop)
+    foreach ($row in $rows) {
+        $state = switch ([int]$row.EnforcementState) {
+            6 { 'General failure' }
+            11 { 'Failed to install update' }
+            14 { 'Failed to download update' }
+            default { 'Error' }
+        }
+        [PSCustomObject][ordered]@{
+            Application        = [string]$row.AppName
+            Collection         = [string]$row.CollectionName
+            CollectionID       = [string]$row.CollectionID
+            MachineName        = [string]$row.MachineName
+            UserName           = [string]$row.UserName
+            DeploymentType     = [string]$row.DTName
+            Failure            = $state
+            EnforcementState   = [int]$row.EnforcementState
+            ErrorCode          = [uint32]$row.ErrorCode
+            ErrorCodeHex       = ('0x{0:X8}' -f [uint32]$row.ErrorCode)
+            StartTime          = $row.StartTime
+            AssignmentID       = [int]$row.AssignmentID
+            AssignmentUniqueID = [string]$row.AssignmentUniqueID
+        }
+    }
+}
+
+function Export-DhFailedApplicationDeploymentDevicesCsv {
+    <#
+    .SYNOPSIS
+        Exports failed application deployment devices to CSV.
+
+    .DESCRIPTION
+        Writes the selected deployment's failed-device rows to a CSV file.
+
+    .PARAMETER Records
+        Failed-device rows returned by Get-DhFailedApplicationDeploymentDevices.
+
+    .PARAMETER OutputPath
+        Destination CSV file path.
+
+    .EXAMPLE
+        Export-DhFailedApplicationDeploymentDevicesCsv -Records $rows -OutputPath 'C:\Reports\failed-devices.csv'
+
+    .INPUTS
+        System.Management.Automation.PSCustomObject.
+
+    .OUTPUTS
+        None.
+
+    .NOTES
+        Version: 1.0.20261210.0
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Records,
+        [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$OutputPath
+    )
+
+    if ($Records.Count -eq 0) { throw 'There are no failed devices to export.' }
+    $columns = @('Application', 'Collection', 'CollectionID', 'MachineName', 'UserName', 'DeploymentType', 'Failure', 'EnforcementState', 'ErrorCode', 'ErrorCodeHex', 'StartTime', 'AssignmentID', 'AssignmentUniqueID')
+    $Records | Select-Object -Property $columns | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Encoding UTF8
+    Write-Log ("Exported failed application deployment devices CSV to {0}" -f $OutputPath)
+}
+
 function ConvertTo-RingSummary {
     param([Parameter(Mandatory)]$Deployment, [string]$CorrectedDeploymentID)
     return [PSCustomObject][ordered]@{
