@@ -1,5 +1,21 @@
 # Changelog
 
+## [2026.12.10.0037] - 2026-12-10
+
+## 15 application error states named in the failed device list
+
+### Added
+
+- List the failed devices of an application deployment, and export them to CSV.
+
+### Fixed
+
+- Name the application error states (5000 to 5014) of a failed device, not the software update states.
+
+### Changed
+
+- Update the shared library copy to 2026.12.08.0134.
+
 ## [2026.12.07.0036] - 2026-12-07
 
 ## 0 internal references left in the lexicon copy
