@@ -2589,10 +2589,22 @@ function Get-DhFailedApplicationDeploymentDevices {
     $rows = @(Invoke-CMWmiQuery -Query $query -Option Fast -ErrorAction Stop)
     foreach ($row in $rows) {
         $state = switch ([int]$row.EnforcementState) {
-            6 { 'General failure' }
-            11 { 'Failed to install update' }
-            14 { 'Failed to download update' }
-            default { 'Error' }
+            5000 { 'Error' }
+            5001 { 'Evaluation failed' }
+            5002 { 'Install failed' }
+            5003 { 'Content download failed' }
+            5004 { 'Dependency install failed' }
+            5005 { 'Dependency content download failed' }
+            5006 { 'Rules conflict' }
+            5007 { 'Waiting for retry after an error' }
+            5008 { 'Superseded uninstall failed' }
+            5009 { 'Superseded download failed' }
+            5010 { 'Virtual environment update failed' }
+            5011 { 'License install failed' }
+            5012 { 'Allow all trusted apps read failed' }
+            5013 { 'No licenses available' }
+            5014 { 'OS not supported' }
+            default { 'Error (state ' + [int]$row.EnforcementState + ')' }
         }
         [PSCustomObject][ordered]@{
             Application        = [string]$row.AppName

@@ -540,7 +540,7 @@ Describe 'Failed application deployment devices' {
         Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon {
             @([PSCustomObject]@{
                 AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; AppName = 'Tool'; CollectionID = 'ABC00022'; CollectionName = 'Pilot'
-                DTName = 'Install'; EnforcementState = 6; ErrorCode = [uint32]2147500037; MachineName = 'PC01'; StartTime = [datetime]'2026-12-09T10:00:00'; UserName = 'CONTOSO\user'
+                DTName = 'Install'; EnforcementState = 5002; ErrorCode = [uint32]1603; MachineName = 'PC01'; StartTime = [datetime]'2026-12-09T10:00:00'; UserName = 'CONTOSO\user'
             })
         }
 
@@ -548,11 +548,29 @@ Describe 'Failed application deployment devices' {
 
         $rows | Should -HaveCount 1
         $rows[0].MachineName | Should -Be 'PC01'
-        $rows[0].Failure | Should -Be 'General failure'
-        $rows[0].ErrorCodeHex | Should -Be '0x80004005'
+        $rows[0].Failure | Should -Be 'Install failed'
+        $rows[0].ErrorCodeHex | Should -Be '0x00000643'
         Should -Invoke Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter {
             $Query -match "FROM SMS_AppDeploymentErrorAssetDetails WHERE AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'"
         }
+    }
+
+    It 'Names the application enforcement error state <State> as <Failure>' -TestCases @(
+        @{ State = 5000; Failure = 'Error' }
+        @{ State = 5001; Failure = 'Evaluation failed' }
+        @{ State = 5003; Failure = 'Content download failed' }
+        @{ State = 5014; Failure = 'OS not supported' }
+        @{ State = 6; Failure = 'Error (state 6)' }
+    ) {
+        param($State, $Failure)
+        Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -MockWith ([scriptblock]::Create(@"
+            @([PSCustomObject]@{
+                AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; AppName = 'Tool'; CollectionID = 'ABC00022'; CollectionName = 'Pilot'
+                DTName = 'Install'; EnforcementState = $State; ErrorCode = [uint32]1; MachineName = 'PC01'; StartTime = [datetime]'2026-12-09T10:00:00'; UserName = ''
+            })
+"@))
+
+        @(Get-DhFailedApplicationDeploymentDevices -AssignmentUniqueID 'ScopeId_ABC/Assignment_22')[0].Failure | Should -Be $Failure
     }
 
     It 'Counts machine names without case sensitivity' {
