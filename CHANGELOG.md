@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Show the text of the error code of a failed device, in a new Error Text column and in the CSV export.
+
 ## [2026.12.12.0038] - 2026-12-12
 
 ## 42 tooltips reworded or added in Deployment Helper

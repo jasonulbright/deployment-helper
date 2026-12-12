@@ -2564,7 +2564,8 @@ function Get-DhFailedApplicationDeploymentDevices {
 
     .DESCRIPTION
         Reads error assets from the SMS Provider by assignment unique ID.
-        It does not trigger a retry or change a device.
+        It does not trigger a retry or change a device. ErrorText holds the text
+        of the error code, and is empty for 0 and for a code with no known text.
 
     .PARAMETER AssignmentUniqueID
         The assignment unique ID of one application deployment.
@@ -2617,6 +2618,7 @@ function Get-DhFailedApplicationDeploymentDevices {
             EnforcementState   = [int]$row.EnforcementState
             ErrorCode          = [uint32]$row.ErrorCode
             ErrorCodeHex       = ('0x{0:X8}' -f [uint32]$row.ErrorCode)
+            ErrorText          = Get-SuiteErrorText -Code ([uint32]$row.ErrorCode)
             StartTime          = $row.StartTime
             AssignmentID       = [int]$row.AssignmentID
             AssignmentUniqueID = [string]$row.AssignmentUniqueID
@@ -2669,8 +2671,8 @@ function Export-DhFailedApplicationDeploymentDevicesCsv {
     )
 
     if ($Records.Count -eq 0) { throw 'There are no failed devices to export.' }
-    $columns = @('Application', 'Collection', 'CollectionID', 'MachineName', 'UserName', 'DeploymentType', 'Failure', 'EnforcementState', 'ErrorCode', 'ErrorCodeHex', 'StartTime', 'AssignmentID', 'AssignmentUniqueID')
-    $textColumns = @('Application', 'Collection', 'CollectionID', 'MachineName', 'UserName', 'DeploymentType', 'Failure', 'ErrorCodeHex', 'AssignmentUniqueID')
+    $columns = @('Application', 'Collection', 'CollectionID', 'MachineName', 'UserName', 'DeploymentType', 'Failure', 'EnforcementState', 'ErrorCode', 'ErrorCodeHex', 'ErrorText', 'StartTime', 'AssignmentID', 'AssignmentUniqueID')
+    $textColumns = @('Application', 'Collection', 'CollectionID', 'MachineName', 'UserName', 'DeploymentType', 'Failure', 'ErrorCodeHex', 'ErrorText', 'AssignmentUniqueID')
     $safeRecords = foreach ($record in $Records) {
         $values = [ordered]@{}
         foreach ($column in $columns) {
