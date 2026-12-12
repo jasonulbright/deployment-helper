@@ -1,5 +1,15 @@
 # Changelog
 
+## [2026.12.12.0038] - 2026-12-12
+
+## 42 tooltips reworded or added in Deployment Helper
+
+### Changed
+
+- Reword 15 tooltips so they use the same words as the other tools.
+- Add tooltips to 27 controls that had none.
+- Say "dialog" in the tips of the dialog buttons.
+
 ## [2026.12.10.0037] - 2026-12-10
 
 ## 15 application error states named in the failed device list
