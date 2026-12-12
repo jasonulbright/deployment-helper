@@ -631,7 +631,7 @@
                               SelectionMode="Single" SelectionUnit="FullRow"
                               GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0"
                               FontSize="12"
-                              ToolTip="The ring runs, with the status of each ring. Select Refresh and Reconcile to read the live counts of open runs.">
+                              ToolTip="The ring runs, with the status of each ring and the live counts of open runs after a refresh.">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Run" Binding="{Binding RunLabel}" Width="3*" MinWidth="120">
                                 <DataGridTextColumn.ElementStyle>
