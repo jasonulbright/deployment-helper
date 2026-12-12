@@ -340,7 +340,7 @@
                         <!-- Target name (label changes per type) -->
                         <TextBlock x:Name="lblTargetName" Grid.Row="0" Grid.Column="0" Text="Application:" Style="{StaticResource FormLabelStyle}" Margin="0,8,12,8"/>
                         <TextBox x:Name="txtTargetName" Grid.Row="0" Grid.Column="1" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,8,0,8"
-                                 Controls:TextBoxHelper.Watermark="For example, 7-Zip 26.00" ToolTip="Enter the name of the object to deploy, or select Browse to pick it from the site."/>
+                                 Controls:TextBoxHelper.Watermark="For example, 7-Zip 26.00" ToolTip="Enter the name of the object to deploy."/>
                         <Button x:Name="btnBrowseTarget" Grid.Row="0" Grid.Column="2" Content="Browse..." Style="{StaticResource InlineButtonStyle}" Margin="8,8,0,8"
                                 ToolTip="Pick the object from the site."/>
 
@@ -387,7 +387,7 @@
                         <TextBlock x:Name="lblTimeBasis" Grid.Row="7" Grid.Column="0" Text="Time Basis:" Style="{StaticResource FormLabelStyle}" Margin="0,0,12,8"/>
                         <StackPanel Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,0,0,8">
                             <RadioButton x:Name="radLocalTime" Content="Local time" GroupName="TimeBasis" IsChecked="True" FontSize="12" VerticalAlignment="Center" Margin="0,0,16,0" ToolTip="Use the local time of each device for the available time and the deadline."/>
-                            <RadioButton x:Name="radUtc"       Content="UTC"        GroupName="TimeBasis" FontSize="12" VerticalAlignment="Center" ToolTip="Use UTC for the available time and the deadline, so every device acts at the same moment."/>
+                            <RadioButton x:Name="radUtc"       Content="UTC"        GroupName="TimeBasis" FontSize="12" VerticalAlignment="Center" ToolTip="Use UTC for the available time and the deadline."/>
                         </StackPanel>
 
                         <!-- Distribute content (Apps/Packages/TS only; SUG distributes via SUDP separately) -->
@@ -421,7 +421,7 @@
                             <ComboBoxItem Tag="RunProgramFromDistributionPoint"                    Content="Run program from distribution point"/>
                         </ComboBox>
                         <TextBlock x:Name="lblPkgSlowNetwork" Grid.Row="11" Grid.Column="0" Text="Slow Network:" Style="{StaticResource FormLabelStyle}" Margin="0,0,12,8" Visibility="Collapsed"/>
-                        <ComboBox  x:Name="cboPkgSlowNetwork" Grid.Row="11" Grid.Column="1" Grid.ColumnSpan="2" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" ToolTip="Select how a device on a slow network runs the program, or whether it runs at all.">
+                        <ComboBox  x:Name="cboPkgSlowNetwork" Grid.Row="11" Grid.Column="1" Grid.ColumnSpan="2" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" ToolTip="Select how a device on a slow network runs the program, or not at all.">
                             <ComboBoxItem Tag="DoNotRunProgram"                                 Content="Do not run program" IsSelected="True"/>
                             <ComboBoxItem Tag="DownloadContentFromDistributionPointAndLocally"  Content="Download content from distribution point and run locally"/>
                             <ComboBoxItem Tag="RunProgramFromDistributionPoint"                 Content="Run program from distribution point"/>
@@ -449,7 +449,7 @@
                             <CheckBox x:Name="chkSugMetered"      Content="Allow download on metered network" FontSize="12" Margin="0,0,0,4" ToolTip="Allow devices on a metered network to download the content."/>
                             <CheckBox x:Name="chkMSFallback"       Content="Fall back to Microsoft Update if no distribution point has content" FontSize="12" Margin="0,0,0,4" ToolTip="Let devices get the updates from Microsoft Update when no distribution point has them."/>
                             <CheckBox x:Name="chkBoundaryFallback" Content="Allow fallback to neighbor boundary groups" FontSize="12" Margin="0,0,0,4" IsChecked="True" ToolTip="Let devices use a neighbor boundary group when their own group has no content."/>
-                            <CheckBox x:Name="chkFullScan"         Content="Require post-reboot full scan" FontSize="12" Margin="0,0,0,0" IsChecked="True" ToolTip="Run a full software updates scan on the device after the restart that the updates need."/>
+                            <CheckBox x:Name="chkFullScan"         Content="Require post-reboot full scan" FontSize="12" Margin="0,0,0,0" IsChecked="True" ToolTip="Run a full software updates scan on the device after the restart."/>
                         </StackPanel>
                     </Grid>
 
@@ -533,7 +533,7 @@
 
                         <TextBlock Grid.Row="1" Grid.Column="0" Text="Object:" Style="{StaticResource FormLabelStyle}" Margin="0,0,12,8"/>
                         <TextBox x:Name="txtRingObject" Grid.Row="1" Grid.Column="1" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,0,8"
-                                 Controls:TextBoxHelper.Watermark="Name of the application, package, task sequence, or software update group" ToolTip="Enter the name of the object to deploy in rings, or select Browse to pick it from the site."/>
+                                 Controls:TextBoxHelper.Watermark="Name of the application, package, task sequence, or software update group" ToolTip="Enter the name of the object to deploy in rings."/>
                         <Button x:Name="btnRingBrowseObject" Grid.Row="1" Grid.Column="2" Content="Browse..." Style="{StaticResource InlineButtonStyle}" Margin="8,0,0,8"
                                 ToolTip="Pick the object from the site."/>
 
@@ -595,11 +595,12 @@
                               AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                               CanUserSortColumns="False" SelectionMode="Single" SelectionUnit="FullRow"
                               GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0"
-                              FontSize="12">
+                              FontSize="12"
+                              ToolTip="The rings to create, with their collection, available time, deadline and checks.">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="#" Binding="{Binding Index}" IsReadOnly="True" Width="32"/>
+                            <DataGridTextColumn Header="#" Binding="{Binding Index}" IsReadOnly="True" Width="32"><DataGridTextColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeaderStyle}"><Setter Property="ToolTip" Value="The number of the ring in the plan."/></Style></DataGridTextColumn.HeaderStyle></DataGridTextColumn>
                             <DataGridTextColumn Header="Ring" Binding="{Binding Name}" IsReadOnly="True" Width="96"/>
-                            <DataGridTextColumn Header="Collection ID" Binding="{Binding CollectionID, Mode=TwoWay}" Width="118"/>
+                            <DataGridTextColumn Header="Collection ID" Binding="{Binding CollectionID, Mode=TwoWay}" Width="118"><DataGridTextColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeaderStyle}"><Setter Property="ToolTip" Value="The ID of the device collection of the ring."/></Style></DataGridTextColumn.HeaderStyle></DataGridTextColumn>
                             <DataGridTextColumn Header="Collection" Binding="{Binding CollectionName}" IsReadOnly="True" Width="*"/>
                             <DataGridTextColumn Header="Purpose" Binding="{Binding Purpose}" IsReadOnly="True" Width="86"/>
                             <DataGridTextColumn Header="Available" Binding="{Binding AvailableText, Mode=TwoWay}" Width="120"/>
@@ -622,14 +623,15 @@
                                 Style="{StaticResource InlineButtonStyle}"
                                 ToolTip="Get the live counts from the site, mark deleted deployments Removed and close finished runs."/>
                         <CheckBox x:Name="chkRingShowClosed" DockPanel.Dock="Right" Content="Show closed runs" FontSize="12"
-                                  VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="List the closed runs, which are not read from the site again, instead of the open runs."/>
+                                  VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="List the closed runs instead of the open runs."/>
                     </DockPanel>
                     <DataGrid x:Name="dgRingRuns" Grid.Row="4" Style="{StaticResource ViewDataGrid}" BorderThickness="1" BorderBrush="{DynamicResource MahApps.Brushes.Gray8}"
                               RowStyle="{StaticResource GridRowStyle}" CellStyle="{StaticResource GridCellStyle}"
                               AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True"
                               SelectionMode="Single" SelectionUnit="FullRow"
                               GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0"
-                              FontSize="12">
+                              FontSize="12"
+                              ToolTip="The ring runs, with the status of each ring and the live counts of open runs after a refresh.">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Run" Binding="{Binding RunLabel}" Width="3*" MinWidth="120">
                                 <DataGridTextColumn.ElementStyle>
@@ -639,9 +641,9 @@
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="32"/>
+                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="32"><DataGridTextColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeaderStyle}"><Setter Property="ToolTip" Value="The number of the ring in the run."/></Style></DataGridTextColumn.HeaderStyle></DataGridTextColumn>
                             <DataGridTextColumn Header="Ring" Binding="{Binding Name}" Width="90"/>
-                            <DataGridTextColumn Header="Collection ID" Binding="{Binding CollectionID}" Width="118"/>
+                            <DataGridTextColumn Header="Collection ID" Binding="{Binding CollectionID}" Width="118"><DataGridTextColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeaderStyle}"><Setter Property="ToolTip" Value="The ID of the device collection of the ring."/></Style></DataGridTextColumn.HeaderStyle></DataGridTextColumn>
                             <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="80"/>
                             <DataGridTextColumn Header="Deadline" Binding="{Binding DeadlineText}" Width="115"/>
                             <DataGridTextColumn Header="Targeted" Binding="{Binding Targeted}" Width="90"/>
@@ -656,7 +658,7 @@
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTemplateColumn Header="" Width="90">
+                            <DataGridTemplateColumn Header="" Width="90"><DataGridTemplateColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeaderStyle}"><Setter Property="ToolTip" Value="The Promote button that creates the next ring."/></Style></DataGridTemplateColumn.HeaderStyle>
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Button Content="Promote" Height="20" MinWidth="70" Margin="2" Padding="8,0,8,0"
@@ -713,7 +715,8 @@
                               RowStyle="{StaticResource GridRowStyle}" CellStyle="{StaticResource GridCellStyle}"
                               AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                               CanUserSortColumns="False" SelectionMode="Extended" SelectionUnit="FullRow"
-                              GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0" FontSize="12">
+                              GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0" FontSize="12"
+                              ToolTip="The applications of the rollout, with their versions, role and test collection.">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Application" Binding="{Binding Application, Mode=TwoWay}" Width="2*" MinWidth="90"/>
                             <DataGridTextColumn Header="Site Version" Binding="{Binding CurrentVersion}" IsReadOnly="True" Width="104"/>
@@ -758,7 +761,7 @@
                                      ToolTip="Sets the limiting collection of the Workstation collections, by name or by ID."/>
                             <TextBlock Grid.Row="1" Grid.Column="4" Text="Test Limit:" Style="{StaticResource FormLabelStyle}" Margin="0,0,8,6"/>
                             <TextBox x:Name="txtRoLimitTest" Grid.Row="1" Grid.Column="5" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,0,6"
-                                     ToolTip="Sets the limiting collection of a test collection that the rollout creates, by name or ID."/>
+                                     ToolTip="Enter the limiting collection of the test collection, by name or ID."/>
 
                             <TextBlock Grid.Row="2" Grid.Column="0" Text="Test Collection:" Style="{StaticResource FormLabelStyle}" Margin="0,0,8,0"/>
                             <TextBox x:Name="txtRoTestCollection" Grid.Row="2" Grid.Column="1" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,12,0"
@@ -773,10 +776,10 @@
                                          ToolTip="Sets the hours from the start of a step until the deployment is available."/>
                                 <TextBlock Text="Test deadline (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoTestDeadline" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
-                                         ToolTip="Sets the hours from the available time to the deadline of the test deployment (1 or more)."/>
+                                         ToolTip="Enter the hours from the available time to the deadline of the test deployment."/>
                                 <TextBlock Text="Production deadline (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoProdDeadline" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
-                                         ToolTip="Sets the hours from the available time to the deadline of the production deployment (1 or more)."/>
+                                         ToolTip="Enter the hours from the available time to the deadline of the production deployment."/>
                                 <TextBlock Text="Notification:" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <ComboBox x:Name="cboRoNotification" Width="210" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0"
                                           ToolTip="Select what the user sees when the deployment is available.">
@@ -792,7 +795,7 @@
                         <TextBlock x:Name="txtRoRunInfo" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="320" Margin="0,0,16,0"
                                    Foreground="{DynamicResource MahApps.Brushes.Gray1}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                             <CheckBox x:Name="chkRoDryRun" Content="Dry run" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0"
-                                      ToolTip="Show what a step would do; nothing is created and nothing is written to the audit log."/>
+                                      ToolTip="Show what a step would do without creating anything or writing to the audit log."/>
                             <ComboBox x:Name="cboRoRuns" Width="230" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,8,0"
                                       ToolTip="Select a saved run; a run keeps the plan between Step 1 and Step 2."/>
                             <Button x:Name="btnRoOpenRun" Content="Open Run" MinWidth="90" Margin="0,0,8,0" Style="{StaticResource DialogButton}"
@@ -809,9 +812,10 @@
                               RowStyle="{StaticResource GridRowStyle}" CellStyle="{StaticResource GridCellStyle}"
                               AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True"
                               SelectionMode="Single" SelectionUnit="FullRow"
-                              GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0" FontSize="12">
+                              GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0" FontSize="12"
+                              ToolTip="The steps that the rollout plan creates, with collection, members and status.">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="32"/>
+                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="32"><DataGridTextColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeaderStyle}"><Setter Property="ToolTip" Value="The number of the row in the plan."/></Style></DataGridTextColumn.HeaderStyle></DataGridTextColumn>
                             <DataGridTextColumn Header="Step" Binding="{Binding Stage}" Width="60"/>
                             <DataGridTextColumn Header="Application" Binding="{Binding Application}" Width="*" MinWidth="70"/>
                             <DataGridTextColumn Header="Role" Binding="{Binding Role}" Width="90"/>
@@ -858,7 +862,8 @@
                              FontFamily="Cascadia Code, Consolas, Courier New"
                              FontSize="11"
                              BorderThickness="0"
-                             Margin="4,0,4,4"/>
+                             Margin="4,0,4,4"
+                             ToolTip="The messages that the app writes while it works."/>
                 </DockPanel>
             </Border>
 
