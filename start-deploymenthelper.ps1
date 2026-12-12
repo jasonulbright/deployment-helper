@@ -3244,7 +3244,7 @@ function Show-OptionsDialog {
                         ToolTip="Save the options and close the dialog."/>
                 <Button x:Name="btnCancel" Content="Cancel" Margin="0" IsCancel="True"
                         Style="{StaticResource DialogButton}"
-                        ToolTip="Close the dialog and discard the changes."/>
+                        ToolTip="Close the dialog without applying pending option edits."/>
             </StackPanel>
         </Border>
     </Grid>
