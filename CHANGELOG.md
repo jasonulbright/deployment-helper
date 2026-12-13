@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [2026.12.13.0040] - 2026-12-13
+
+## Deploy confirmations name the object and the collection
+
+### Fixed
+
+- Show name, version, collection and member count before a deployment.
+- Show collection names and member counts in ring previews.
+
+### Changed
+
+- Retake the guide images with the current application.
+
 ## [2026.12.12.0039] - 2026-12-12
 
 ## Error text beside the error code of a failed device

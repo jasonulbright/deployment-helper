@@ -36,7 +36,7 @@
       - ConfigurationManager admin console (for CM cmdlets)
 
     ScriptName : start-deploymenthelper.ps1
-    Version    : 2026.12.12.0039
+    Version    : 2026.12.13.0040
     Updated    : 2026-09-27
 #>
 
