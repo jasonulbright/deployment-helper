@@ -2618,7 +2618,7 @@ function Get-DhFailedApplicationDeploymentDevices {
             EnforcementState   = [int]$row.EnforcementState
             ErrorCode          = [uint32]$row.ErrorCode
             ErrorCodeHex       = ('0x{0:X8}' -f [uint32]$row.ErrorCode)
-            ErrorText          = Get-SuiteErrorText -Code ([uint32]$row.ErrorCode)
+            ErrorText          = [string]$(if (Get-Command -Name Get-SuiteErrorText -ErrorAction SilentlyContinue) { Get-SuiteErrorText -Code ([uint32]$row.ErrorCode) })
             StartTime          = $row.StartTime
             AssignmentID       = [int]$row.AssignmentID
             AssignmentUniqueID = [string]$row.AssignmentUniqueID
