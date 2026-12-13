@@ -91,6 +91,19 @@ function Get-DeploymentLookupFault {
     return [string]$script:LookupFault
 }
 
+function Add-SiteValueSnapshot {
+    # A ConfigMgr object shows its values only in a session that loaded the ConfigurationManager module.
+    # The window session does not load it, so this copies the values to the object in the background session.
+    param($InputObject)
+    if ($null -eq $InputObject) { return }
+    $names = @()
+    try { $names = @($InputObject.PropertyNames | Where-Object { $_ }) } catch { return }
+    foreach ($name in $names) {
+        try { Add-Member -InputObject $InputObject -NotePropertyName $name -NotePropertyValue $InputObject.$name -Force -ErrorAction Stop }
+        catch { Write-Log "Site value '$name' not copied: $_" -Level WARN }
+    }
+}
+
 function Test-ApplicationExists {
     param([Parameter(Mandatory)][string]$ApplicationName)
 
@@ -102,6 +115,7 @@ function Test-ApplicationExists {
             return $null
         }
         Write-Log "Application found: $ApplicationName v$($app.SoftwareVersion) (PackageID: $($app.PackageID))"
+        Add-SiteValueSnapshot -InputObject $app
         return $app
     }
     catch {
@@ -509,6 +523,7 @@ function Test-CollectionValid {
             return $null
         }
         Write-Log "Collection found: $($col.Name) (ID: $($col.CollectionID), Members: $($col.MemberCount))"
+        Add-SiteValueSnapshot -InputObject $col
         return $col
     }
     catch {
@@ -749,6 +764,7 @@ function Test-SUGExists {
         if ($sug.NumberOfUpdates -eq 0) {
             Write-Log "SUG '$SUGName' contains 0 updates" -Level WARN
         }
+        Add-SiteValueSnapshot -InputObject $sug
         return $sug
     }
     catch {
@@ -1203,6 +1219,7 @@ function Test-PackageExists {
             return $null
         }
         Write-Log "Package found: $PackageName (PackageID: $($pkg.PackageID))"
+        Add-SiteValueSnapshot -InputObject $pkg
         return $pkg
     }
     catch {
@@ -1324,6 +1341,7 @@ function Test-TaskSequenceExists {
             return $null
         }
         Write-Log "Task sequence found: $TaskSequenceName (PackageID: $($ts.PackageID))"
+        Add-SiteValueSnapshot -InputObject $ts
         return $ts
     }
     catch {
