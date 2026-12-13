@@ -83,6 +83,14 @@ If the content check fails, select **Select DP Groups...** and check the groups.
 
 This guide opened the dialog and selected **Cancel**. It did not create a deployment. The result of **OK** was not checked.
 
+## Failed devices
+
+Select **Failed Devices...** to list the application deployments that have devices with a failed status. Select a deployment to list its devices. The list shows the device, the user, the deployment type, the failure, the **Error Code**, the **Error Text** and the start time.
+
+**Error Text** is the text of the error code. It comes from the Configuration Manager console. It is empty for code 0 and for a code that has no known text. Point to a cell to see the full text.
+
+**Export CSV...** saves the devices of the selected deployment, with the error text. The list does not retry or change a deployment.
+
 ## Progress dialog and Cancel
 
 Each action that uses the site shows a progress dialog with **Cancel**. The window stays responsive. This applies to connect, **Validate**, **Deploy**, **Distribute Content**, the ring actions, the update rollout and the reads after **Browse...**.

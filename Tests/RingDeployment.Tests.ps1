@@ -537,6 +537,7 @@ Describe 'Failed application deployment devices' {
     }
 
     It 'Returns error asset details for the selected assignment' {
+        Mock Get-SuiteErrorText -ModuleName DeploymentHelperCommon { 'Fatal error during installation.' }
         Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon {
             @([PSCustomObject]@{
                 AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; AppName = 'Tool'; CollectionID = 'ABC00022'; CollectionName = 'Pilot'
@@ -550,6 +551,8 @@ Describe 'Failed application deployment devices' {
         $rows[0].MachineName | Should -Be 'PC01'
         $rows[0].Failure | Should -Be 'Install failed'
         $rows[0].ErrorCodeHex | Should -Be '0x00000643'
+        $rows[0].ErrorText | Should -Be 'Fatal error during installation.'
+        Should -Invoke Get-SuiteErrorText -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter { $Code -eq 1603 }
         Should -Invoke Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -Times 1 -Exactly -ParameterFilter {
             $Query -match "FROM SMS_AppDeploymentErrorAssetDetails WHERE AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'"
         }
@@ -563,6 +566,7 @@ Describe 'Failed application deployment devices' {
         @{ State = 6; Failure = 'Error (state 6)' }
     ) {
         param($State, $Failure)
+        Mock Get-SuiteErrorText -ModuleName DeploymentHelperCommon { '' }
         Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon -MockWith ([scriptblock]::Create(@"
             @([PSCustomObject]@{
                 AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; AppName = 'Tool'; CollectionID = 'ABC00022'; CollectionName = 'Pilot'
@@ -592,10 +596,22 @@ Describe 'Failed application deployment devices' {
         }
     }
 
+    It 'Gives no error text for error code 0' {
+        Mock Get-SuiteErrorText -ModuleName DeploymentHelperCommon { '' }
+        Mock Invoke-CMWmiQuery -ModuleName DeploymentHelperCommon {
+            @([PSCustomObject]@{
+                AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'; AppName = 'Tool'; CollectionID = 'ABC00022'; CollectionName = 'Pilot'
+                DTName = 'Install'; EnforcementState = 5002; ErrorCode = [uint32]0; MachineName = 'PC01'; StartTime = [datetime]'2026-12-09T10:00:00'; UserName = ''
+            })
+        }
+
+        @(Get-DhFailedApplicationDeploymentDevices -AssignmentUniqueID 'ScopeId_ABC/Assignment_22')[0].ErrorText | Should -BeExactly ''
+    }
+
     It 'Escapes formula-prefixed site text in CSV cells' {
         $records = @([PSCustomObject]@{
             Application = '=HYPERLINK("https://example.invalid")'; Collection = "`t=HYPERLINK(`"https://example.invalid`")"; CollectionID = 'ABC00022'; MachineName = "`t"; UserName = 'CONTOSO\user'
-            DeploymentType = 'Install'; Failure = '+SUM(1,1)'; EnforcementState = 6; ErrorCode = [uint32]2147500037; ErrorCodeHex = '0x80004005'
+            DeploymentType = 'Install'; Failure = '+SUM(1,1)'; EnforcementState = 6; ErrorCode = [uint32]2147500037; ErrorCodeHex = '0x80004005'; ErrorText = '=1+1'
             StartTime = [datetime]'2026-12-09T10:00:00'; AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'
         })
         $path = Join-Path $TestDrive 'failed-devices-formula.csv'
@@ -607,12 +623,13 @@ Describe 'Failed application deployment devices' {
         $csv[0].Collection | Should -Be "'`t=HYPERLINK(`"https://example.invalid`")"
         $csv[0].MachineName | Should -Be "'`t"
         $csv[0].Failure | Should -Be "'+SUM(1,1)"
+        $csv[0].ErrorText | Should -Be "'=1+1"
     }
 
     It 'Exports failed-device fields to CSV and rejects an empty export' {
         $records = @([PSCustomObject]@{
             Application = 'Tool'; Collection = 'Pilot'; CollectionID = 'ABC00022'; MachineName = 'PC01'; UserName = 'CONTOSO\user'
-            DeploymentType = 'Install'; Failure = 'General failure'; EnforcementState = 6; ErrorCode = [uint32]2147500037; ErrorCodeHex = '0x80004005'
+            DeploymentType = 'Install'; Failure = 'General failure'; EnforcementState = 6; ErrorCode = [uint32]2147500037; ErrorCodeHex = '0x80004005'; ErrorText = 'Unspecified error'
             StartTime = [datetime]'2026-12-09T10:00:00'; AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'
         })
         $path = Join-Path $TestDrive 'failed-devices.csv'
@@ -623,6 +640,7 @@ Describe 'Failed application deployment devices' {
         $csv | Should -HaveCount 1
         $csv[0].MachineName | Should -Be 'PC01'
         $csv[0].ErrorCodeHex | Should -Be '0x80004005'
+        $csv[0].ErrorText | Should -Be 'Unspecified error'
         { Export-DhFailedApplicationDeploymentDevicesCsv -Records @() -OutputPath $path } | Should -Throw 'There are no failed devices to export.'
     }
 }

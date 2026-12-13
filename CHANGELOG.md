@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+## [2026.12.12.0039] - 2026-12-12
+
+## Error text beside the error code of a failed device
+
+### Added
+
+- Show the text of the error code of a failed device, in a new Error Text column and in the CSV export.
+
+### Changed
+
+- Update the shared library copy. It can give the text of an error code.
+
 ## [2026.12.12.0038] - 2026-12-12
 
 ## 42 tooltips reworded or added in Deployment Helper

@@ -36,7 +36,7 @@
       - ConfigurationManager admin console (for CM cmdlets)
 
     ScriptName : start-deploymenthelper.ps1
-    Version    : 2026.12.12.0038
+    Version    : 2026.12.12.0039
     Updated    : 2026-09-27
 #>
 
@@ -4959,6 +4959,19 @@ function Show-FailedApplicationDeploymentDevicesDialog {
                 <DataGridTextColumn Header="Deployment Type" Binding="{Binding DeploymentType}" Width="*"/>
                 <DataGridTextColumn Header="Failure" Binding="{Binding Failure}" Width="170"/>
                 <DataGridTextColumn Header="Error Code" Binding="{Binding ErrorCodeHex}" Width="110"/>
+                <DataGridTextColumn Header="Error Text" Binding="{Binding ErrorText}" Width="2*" MinWidth="120">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                            <Setter Property="ToolTip" Value="{Binding ErrorText}"/>
+                            <Style.Triggers>
+                                <Trigger Property="Text" Value="">
+                                    <Setter Property="ToolTip" Value="{x:Null}"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
                 <DataGridTextColumn Header="Started" Binding="{Binding StartTime}" Width="160"/>
             </DataGrid.Columns>
         </DataGrid>
