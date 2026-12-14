@@ -72,7 +72,7 @@ function Deploy-AndAnswer([string]$shot) {
   if (Find-All $found.Title) { throw ('The dialog ' + $found.Title + ' is still open after ' + $safe[$found.Title]) }
 }
 Section 'deploy dialog with passing checks' {
-  Set-Text (Get-El $win 'txtTargetName') '7-Zip 26.06 (x64 edition)'; Start-Sleep -Milliseconds 500
+  Set-Text (Get-El $win 'txtTargetName') '7-Zip (x64 edition) - 26.03'; Start-Sleep -Milliseconds 500
   Invoke-El (Get-El $win 'btnValidate'); Start-Sleep -Seconds 12; Shot $win 'apps-validated-pass'
   Deploy-AndAnswer 'dialog-confirm-deployment'
 }
