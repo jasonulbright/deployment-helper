@@ -72,7 +72,7 @@ function Deploy-AndAnswer([string]$shot) {
   if (Find-All $found.Title) { throw ('The dialog ' + $found.Title + ' is still open after ' + $safe[$found.Title]) }
 }
 Section 'deploy dialog with passing checks' {
-  Set-Text (Get-El $win 'txtTargetName') 'CMCO-CANARY-App'; Start-Sleep -Milliseconds 500
+  Set-Text (Get-El $win 'txtTargetName') '7-Zip (x64 edition) - 26.03'; Start-Sleep -Milliseconds 500
   Invoke-El (Get-El $win 'btnValidate'); Start-Sleep -Seconds 12; Shot $win 'apps-validated-pass'
   Deploy-AndAnswer 'dialog-confirm-deployment'
 }
@@ -103,7 +103,7 @@ Section 'rollout' {
   Invoke-El $cancel; Start-Sleep -Seconds 1
   Invoke-El (Get-El $win 'btnRoImport'); Start-Sleep -Seconds 2
   $d = Find-Last 'Import List' 10
-  Set-Text (Get-El $d 'txtList') ("Application,NewVersion,InstalledSoftwareName,Role`r`n7-Zip (x64 edition) - 26.03,26.03,7-Zip,Both`r`nCMCO-CANARY-App,1.0,CMCO-CANARY,Workstation")
+  Set-Text (Get-El $d 'txtList') ("Application,NewVersion,InstalledSoftwareName,Role`r`n7-Zip (x64 edition) - 26.03,26.03,7-Zip,Both")
   Start-Sleep -Milliseconds 500; Shot $d 'dialog-rollout-import'
   Invoke-El (Get-El $d 'btnOK'); Start-Sleep -Seconds 2
   Shot $win 'rollout-rows'
