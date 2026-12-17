@@ -189,6 +189,18 @@ function Test-TitleCase {
     return $words.Count -gt 0
 }
 
+# True when a label, a check name or a list entry is in Title Case (D-103). It prepares the text and calls Test-TitleCase:
+#   - a text that is only one round-bracket group loses the brackets, "(Select a Template...)" is checked as "Select a Template...";
+#   - a round-bracket group inside the text is a note or a unit and keeps its own case: "Test Deadline (h)", "Collection Valid (device, not user)";
+#   - a format item such as {0} counts as a number; a trailing colon is not a word.
+function Test-TitleCaseLabel {
+    param([string]$Text)
+    $t = $Text -replace '\{\d+(?::[^}]*)?\}', '0'
+    $t = $t -replace '^\((.*)\)$', '$1'
+    $t = ($t -replace '\([^)]*\)', ' ') -replace ':\s*$', ''
+    return (Test-TitleCase $t.Trim())
+}
+
 # One text per catch block statement that sends exception text anywhere but to the log file.
 # The exception variable ($_, $PSItem, $Error, $ex, $err) may appear in a catch block only as an argument of:
 #   - Write-Log or Write-LogErrorRecord (the log file),

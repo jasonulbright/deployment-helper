@@ -1155,7 +1155,9 @@ function Export-DeploymentHistoryHtml {
     $headerHtml = "<h1>Deployment History Report</h1><div class='subtitle'>Generated: $timestamp</div>"
 
     $columns = @('Timestamp','User','DeploymentType','ApplicationName','ApplicationVersion','CollectionName','MemberCount','DeployPurpose','DeadlineDateTime','DeploymentID','Result','PlanName','RingName')
-    $thRow = ($columns | ForEach-Object { "<th>$_</th>" }) -join ""
+    # The header cells show Title Case labels. The record properties keep their names, so the CSV export and the data do not change.
+    $columnLabels = @{ DeploymentType = 'Deployment Type'; ApplicationName = 'Application Name'; ApplicationVersion = 'Application Version'; CollectionName = 'Collection Name'; MemberCount = 'Member Count'; DeployPurpose = 'Deploy Purpose'; DeadlineDateTime = 'Deadline'; DeploymentID = 'Deployment ID'; PlanName = 'Plan Name'; RingName = 'Ring Name' }
+    $thRow = ($columns | ForEach-Object { '<th>{0}</th>' -f $(if ($columnLabels.ContainsKey($_)) { $columnLabels[$_] } else { $_ }) }) -join ""
 
     $bodyRows = foreach ($rec in $Records) {
         $cells = foreach ($col in $columns) {

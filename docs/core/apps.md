@@ -32,7 +32,7 @@ In the light theme a selected row has white text on the blue background.
 ![The Pick Device Collection dialog](../images/dialog-browse-collection.png)
 
 3. Select the purpose, **Available** or **Required**. **Required** shows the **Deadline** field.
-4. Set **Available** and **Deadline**, the **Notification** and the **Time Basis**, **Local time** or **UTC**.
+4. Set **Available** and **Deadline**, the **Notification** and the **Time Basis**, **Local Time** or **UTC**.
 
 ![The empty Apps form](../images/apps-empty.png)
 
@@ -111,9 +111,9 @@ Each action that uses the site shows a progress dialog with **Cancel**. The wind
 | **Available**, **Required** | Set the purpose. |
 | **Available**, **Deadline** | Set the dates. |
 | **Notification** | The user experience of the deployment. |
-| **Local time**, **UTC** | The time basis of the dates. |
+| **Local Time**, **UTC** | The time basis of the dates. |
 | **Select DP Groups...**, **Distribute Content** | Choose distribution point groups and distribute the content. |
-| **Override maintenance window**, **Allow restart outside maintenance window**, **Allow download on metered network** | Options of a Required deployment. |
+| **Override Maintenance Window**, **Allow Restart Outside Maintenance Window**, **Allow Download on Metered Network** | Options of a Required deployment. |
 | **Validate** | Runs the five checks. |
 | **Deploy** | Confirms and creates the deployment. It shows after all checks pass. |
 
@@ -121,7 +121,7 @@ Each action that uses the site shows a progress dialog with **Cancel**. The wind
 
 - The tool blocks a combination of **Available** with a notification that hides everything, because the deployment would do nothing.
 - Lists are kept for the session. Select **Refresh** in the dialog, or Shift+**Browse...** for collections, to read them again.
-- The check `Content distributed to DPs` fails for an application whose content is on no distribution point.
+- The check `Content Distributed to DPs` fails for an application whose content is on no distribution point.
 
 ## Troubleshooting
 

@@ -330,28 +330,28 @@ $script:TypeMeta = @{
         Subheader   = 'Select an application and a device collection, then configure the deployment.'
         TargetLabel = 'Application:'
         Watermark   = 'For example, 7-Zip 26.00'
-        Check1Text  = 'Application exists in Configuration Manager'
+        Check1Text  = 'Application Exists in Configuration Manager'
     }
     'Packages' = @{
         Header      = 'Packages Deployment'
         Subheader   = 'Select a classic package, program, and device collection.'
         TargetLabel = 'Package:'
         Watermark   = 'Classic package name'
-        Check1Text  = 'Package and program exist in Configuration Manager'
+        Check1Text  = 'Package and Program Exist in Configuration Manager'
     }
     'TaskSequences' = @{
         Header      = 'Task Sequences Deployment'
         Subheader   = 'Select a task sequence and a device collection.'
         TargetLabel = 'Task Sequence:'
         Watermark   = 'Task sequence name'
-        Check1Text  = 'Task sequence exists in Configuration Manager'
+        Check1Text  = 'Task Sequence Exists in Configuration Manager'
     }
     'SUG' = @{
         Header      = 'Software Update Groups Deployment'
         Subheader   = 'Select a software update group and a device collection.'
         TargetLabel = 'Software Update Group:'
         Watermark   = 'Software update group name'
-        Check1Text  = 'Software update group exists in Configuration Manager'
+        Check1Text  = 'Software Update Group Exists in Configuration Manager'
     }
 }
 
@@ -802,9 +802,9 @@ $script:AppsNotificationItems = @(
 )
 $script:TaskSequenceAvailabilityItems = @(
     @{ Content = 'Clients';                  Tag = 'Clients' },
-    @{ Content = 'Clients, media, and PXE';  Tag = 'ClientsMediaAndPxe' },
+    @{ Content = 'Clients, Media, and PXE';  Tag = 'ClientsMediaAndPxe' },
     @{ Content = 'Media and PXE';            Tag = 'MediaAndPxe' },
-    @{ Content = 'Media and PXE (hidden)';   Tag = 'MediaAndPxeHidden' }
+    @{ Content = 'Media and PXE (Hidden)';   Tag = 'MediaAndPxeHidden' }
 )
 
 function Set-NotificationItems {
@@ -1896,10 +1896,10 @@ function Update-DPPickerButtonLabel {
         $btnDPPicker.Content = 'Select DP Groups...'
     }
     elseif ($all.Count -gt 0 -and $sel.Count -eq $all.Count) {
-        $btnDPPicker.Content = ('All {0} DP groups selected' -f $all.Count)
+        $btnDPPicker.Content = ('All {0} DP Groups Selected' -f $all.Count)
     }
     else {
-        $btnDPPicker.Content = ('{0} of {1} DP groups selected' -f $sel.Count, [math]::Max($all.Count, $sel.Count))
+        $btnDPPicker.Content = ('{0} of {1} DP Groups Selected' -f $sel.Count, [math]::Max($all.Count, $sel.Count))
     }
 }
 
@@ -1984,7 +1984,7 @@ function Invoke-DhDistribute {
     # Invalidate previous validation so the user re-checks with fresh distribution status
     if ($results.Count -gt 0 -and $script:AllChecksPassed) { Reset-ValidationUi }
 
-    $lists = "Sent: {0}`nFailed: {1}`nNot sent: {2}" -f $(if ($sent.Count) { $sent -join ', ' } else { 'none' }),
+    $lists = "Sent: {0}`nFailed: {1}`nNot Sent: {2}" -f $(if ($sent.Count) { $sent -join ', ' } else { 'none' }),
         $(if ($failed.Count) { $failed -join ', ' } else { 'none' }), $(if ($notSent.Count) { $notSent -join ', ' } else { 'none' })
     if ($work.Error) {
         $unknown = if ($out -and $out.Current) { ("`nResult not known: {0}. Check the content status in the console." -f $out.Current) } else { '' }
@@ -2410,7 +2410,7 @@ function New-LoggingPanel {
     $auditBtn.Add_Click({
         $dlg = New-Object System.Windows.Forms.SaveFileDialog
         $dlg.Title = 'Deployment Audit Log Location'
-        $dlg.Filter = 'JSONL files (*.jsonl)|*.jsonl|All files (*.*)|*.*'
+        $dlg.Filter = 'JSONL Files (*.jsonl)|*.jsonl|All Files (*.*)|*.*'
         $inUse = Resolve-DhStorePath -Store AuditLog -ToolRoot $dhRoot -Pref $auditTxt.Text -Site $dhSite
         $dlg.FileName = Split-Path -Path $inUse -Leaf
         $dir = Split-Path -Path $inUse -Parent
@@ -2524,7 +2524,7 @@ function New-ImportsPanel {
     $row = New-Object System.Windows.Controls.StackPanel
     $row.Orientation = 'Horizontal'
     $lbl = New-Object System.Windows.Controls.TextBlock
-    $lbl.Text = 'Mark data as stale after:'
+    $lbl.Text = 'Mark Data as Stale After:'
     $lbl.FontSize = 14
     $lbl.FontWeight = 'Bold'
     $lbl.VerticalAlignment = 'Center'
@@ -2549,8 +2549,9 @@ function New-ImportsPanel {
     $cboUnit.Height = 32
     $cboUnit.FontSize = 12
     $cboUnit.VerticalContentAlignment = 'Center'
-    foreach ($u in 'hours', 'days') { [void]$cboUnit.Items.Add($u) }
-    $cboUnit.SelectedItem = $(if ([string]$global:Prefs['HandoffStaleUnit'] -eq 'hours') { 'hours' } else { 'days' })
+    # The list shows Title Case entries. The preference keeps the lower case value, so a saved file still loads.
+    foreach ($u in 'Hours', 'Days') { [void]$cboUnit.Items.Add($u) }
+    $cboUnit.SelectedItem = $(if ([string]$global:Prefs['HandoffStaleUnit'] -eq 'hours') { 'Hours' } else { 'Days' })
     $cboUnit.ToolTip = 'The unit of the limit.'
     [void]$row.Children.Add($cboUnit)
     [void]$root.Children.Add($row)
@@ -2564,7 +2565,7 @@ function New-ImportsPanel {
                 throw 'Imports: the stale limit must be a whole number from 1 to 9999.'
             }
             $global:Prefs['HandoffStaleValue'] = $n
-            $global:Prefs['HandoffStaleUnit'] = [string]$cboUnit.SelectedItem
+            $global:Prefs['HandoffStaleUnit'] = ([string]$cboUnit.SelectedItem).ToLowerInvariant()
         }.GetNewClosure()
     }
 }
@@ -2630,7 +2631,7 @@ function New-HistoryPanel {
         }
         $dlg = New-Object System.Windows.Forms.SaveFileDialog
         $dlg.Title = 'Export Audit Log as CSV'
-        $dlg.Filter = 'CSV files (*.csv)|*.csv'
+        $dlg.Filter = 'CSV Files (*.csv)|*.csv'
         $dlg.FileName = ('deployment-history-{0}.csv' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             $records = Get-DeploymentHistory -LogPath $script:DeploymentAuditLog
@@ -2646,7 +2647,7 @@ function New-HistoryPanel {
         }
         $dlg = New-Object System.Windows.Forms.SaveFileDialog
         $dlg.Title = 'Export Audit Log as HTML'
-        $dlg.Filter = 'HTML files (*.html)|*.html'
+        $dlg.Filter = 'HTML Files (*.html)|*.html'
         $dlg.FileName = ('deployment-history-{0}.html' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             $records = Get-DeploymentHistory -LogPath $script:DeploymentAuditLog
@@ -2842,7 +2843,7 @@ function New-TemplatesPanel {
     $rLocal = New-Object System.Windows.Controls.RadioButton
     $rLocal.ToolTip = 'The deployment times use the local time of each device.'
     $rLocal.Name = 'rLocal'
-    $rLocal.Content = 'Local time'; $rLocal.GroupName = 'TplTime'; $rLocal.IsChecked = $true
+    $rLocal.Content = 'Local Time'; $rLocal.GroupName = 'TplTime'; $rLocal.IsChecked = $true
     $rLocal.FontSize = 12; $rLocal.VerticalAlignment = 'Center'; $rLocal.Margin = '0,0,16,0'
     [void]$pnlTime.Children.Add($rLocal)
     $rUtc = New-Object System.Windows.Controls.RadioButton
@@ -2870,12 +2871,12 @@ function New-TemplatesPanel {
     # Row 6: Checkboxes (WrapPanel so they flow on narrow editors)
     $chkPane = New-Object System.Windows.Controls.WrapPanel
     $chkPane.Margin = '0,6,0,0'
-    $chkOverride = New-Object System.Windows.Controls.CheckBox; $chkOverride.Name = 'chkOverride'; $chkOverride.Content = 'Override maintenance window'; $chkOverride.FontSize = 12; $chkOverride.Margin = '0,0,12,6'; [void]$chkPane.Children.Add($chkOverride); $chkOverride.ToolTip = 'Let the installation run outside maintenance windows.'
-    $chkReboot   = New-Object System.Windows.Controls.CheckBox; $chkReboot.Name = 'chkReboot';     $chkReboot.Content   = 'Allow restart outside maintenance window'; $chkReboot.FontSize   = 12; $chkReboot.Margin   = '0,0,12,6'; [void]$chkPane.Children.Add($chkReboot); $chkReboot.ToolTip = 'Let the device restart outside maintenance windows.'
-    $chkMetered  = New-Object System.Windows.Controls.CheckBox; $chkMetered.Name = 'chkMetered';   $chkMetered.Content  = 'Allow download on metered network'; $chkMetered.FontSize  = 12; $chkMetered.Margin  = '0,0,12,6'; [void]$chkPane.Children.Add($chkMetered); $chkMetered.ToolTip = 'Let clients download the content on a metered network connection.'
-    $chkMsUpd    = New-Object System.Windows.Controls.CheckBox; $chkMsUpd.Name = 'chkMsUpd';       $chkMsUpd.Content    = 'Fall back to Microsoft Update'; $chkMsUpd.FontSize    = 12; $chkMsUpd.Margin    = '0,0,12,6'; [void]$chkPane.Children.Add($chkMsUpd); $chkMsUpd.ToolTip = 'Software update groups: let clients download updates from Microsoft Update.'
-    $chkBoundary = New-Object System.Windows.Controls.CheckBox; $chkBoundary.Name = 'chkBoundary'; $chkBoundary.Content = 'Allow fallback to neighbor boundary groups'; $chkBoundary.FontSize = 12; $chkBoundary.Margin = '0,0,12,6'; $chkBoundary.IsChecked = $true; [void]$chkPane.Children.Add($chkBoundary); $chkBoundary.ToolTip = 'Software update groups: let clients use neighbor boundary group distribution points.'
-    $chkFull     = New-Object System.Windows.Controls.CheckBox; $chkFull.Name = 'chkFull';         $chkFull.Content     = 'Require post-reboot full scan'; $chkFull.FontSize     = 12; $chkFull.Margin     = '0,0,12,6'; $chkFull.IsChecked = $true; [void]$chkPane.Children.Add($chkFull); $chkFull.ToolTip = 'Software update groups: scan again after the restart.'
+    $chkOverride = New-Object System.Windows.Controls.CheckBox; $chkOverride.Name = 'chkOverride'; $chkOverride.Content = 'Override Maintenance Window'; $chkOverride.FontSize = 12; $chkOverride.Margin = '0,0,12,6'; [void]$chkPane.Children.Add($chkOverride); $chkOverride.ToolTip = 'Let the installation run outside maintenance windows.'
+    $chkReboot   = New-Object System.Windows.Controls.CheckBox; $chkReboot.Name = 'chkReboot';     $chkReboot.Content   = 'Allow Restart Outside Maintenance Window'; $chkReboot.FontSize   = 12; $chkReboot.Margin   = '0,0,12,6'; [void]$chkPane.Children.Add($chkReboot); $chkReboot.ToolTip = 'Let the device restart outside maintenance windows.'
+    $chkMetered  = New-Object System.Windows.Controls.CheckBox; $chkMetered.Name = 'chkMetered';   $chkMetered.Content  = 'Allow Download on Metered Network'; $chkMetered.FontSize  = 12; $chkMetered.Margin  = '0,0,12,6'; [void]$chkPane.Children.Add($chkMetered); $chkMetered.ToolTip = 'Let clients download the content on a metered network connection.'
+    $chkMsUpd    = New-Object System.Windows.Controls.CheckBox; $chkMsUpd.Name = 'chkMsUpd';       $chkMsUpd.Content    = 'Fall Back to Microsoft Update'; $chkMsUpd.FontSize    = 12; $chkMsUpd.Margin    = '0,0,12,6'; [void]$chkPane.Children.Add($chkMsUpd); $chkMsUpd.ToolTip = 'Software update groups: let clients download updates from Microsoft Update.'
+    $chkBoundary = New-Object System.Windows.Controls.CheckBox; $chkBoundary.Name = 'chkBoundary'; $chkBoundary.Content = 'Allow Fallback to Neighbor Boundary Groups'; $chkBoundary.FontSize = 12; $chkBoundary.Margin = '0,0,12,6'; $chkBoundary.IsChecked = $true; [void]$chkPane.Children.Add($chkBoundary); $chkBoundary.ToolTip = 'Software update groups: let clients use neighbor boundary group distribution points.'
+    $chkFull     = New-Object System.Windows.Controls.CheckBox; $chkFull.Name = 'chkFull';         $chkFull.Content     = 'Require Post-Reboot Full Scan'; $chkFull.FontSize     = 12; $chkFull.Margin     = '0,0,12,6'; $chkFull.IsChecked = $true; [void]$chkPane.Children.Add($chkFull); $chkFull.ToolTip = 'Software update groups: scan again after the restart.'
     [System.Windows.Controls.Grid]::SetRow($chkPane, 6); [System.Windows.Controls.Grid]::SetColumn($chkPane, 0); [System.Windows.Controls.Grid]::SetColumnSpan($chkPane, 3)
     [void]$form.Children.Add($chkPane)
 
@@ -3545,7 +3546,7 @@ function Update-RingPlanSelection {
         Update-RingHandoffPanel
         return
     }
-    $info = ('{0} File: {1}. Time basis: {2}.' -f $plan.Description, $plan.FilePath, $plan.TimeBasedOn).Trim()
+    $info = ('{0} File: {1}. Time Basis: {2}.' -f $plan.Description, $plan.FilePath, $plan.TimeBasedOn).Trim()
     if ($plan.TimeBasedOn -eq 'Utc') { $info += ' Enter the plan start and the preview times in UTC.' }
     if ($refused -gt 0) { $info += (' {0} other plan file(s) were refused; see the log.' -f $refused) }
     $src = Read-SuiteHandoff -Path $plan.FilePath -ExpectedKind 'SuiteRingPlan' -StaleAfterHours (ConvertTo-DhStaleHours -Prefs $global:Prefs) -ActiveSite (Get-DhSiteFolder)
@@ -3774,7 +3775,7 @@ function Invoke-RingCreateAll {
             $unknown = ("`nResult not known: {0}. Check its collection in the console before you create it again." -f $label)
         }
         Show-DhNotice -Title 'Ring Run Stopped' -Status 'Ring run stopped by an error.' -Icon Error -Message (
-            "The ring run stopped: {0}`n`nCreated: {1}`nNot created: {2}{3}`n`nThe created deployments stay in Configuration Manager." -f
+            "The ring run stopped: {0}`n`nCreated: {1}`nNot Created: {2}{3}`n`nThe created deployments stay in Configuration Manager." -f
             (Get-DhWorkErrorText -Work $work), $createdText, $(if ($notCreated.Count) { $notCreated -join ', ' } else { 'none' }), $unknown)
         return
     }
@@ -3782,7 +3783,7 @@ function Invoke-RingCreateAll {
         $detail = @($rows | Where-Object { $out.Checks.ContainsKey([int]$_.Index) -and @($out.Created) -notcontains [int]$_.Index } |
             ForEach-Object { "`n`n{0}: {1}" -f (Get-RingLabel -Ring $_), $_.Checks }) -join ''
         Show-DhNotice -Title 'Ring Run Cancelled' -Status ('Ring run cancelled. {0} of {1} deployment(s) created.' -f $created.Count, $rows.Count) -Message (
-            "The ring run was cancelled.`n`nCreated: {0}`nNot created: {1}{2}`n`nThe created deployments stay in Configuration Manager." -f
+            "The ring run was cancelled.`n`nCreated: {0}`nNot Created: {1}{2}`n`nThe created deployments stay in Configuration Manager." -f
             $createdText, $(if ($notCreated.Count) { $notCreated -join ', ' } else { 'none' }), $detail)
         return
     }
@@ -3797,12 +3798,12 @@ function Invoke-RingCreateAll {
     $failedRing = @($rows | Where-Object { [int]$_.Index -eq [int]$failure.Index })[0]
     Set-StatusText -Text ('Ring run stopped at {0}.' -f (Get-RingLabel -Ring $failedRing))
     if ($failure.Created) {
-        $text = ("{0} was created, but its audit record could not be written: {1}`n`nLater rings were not created. Created: {2}`nNot created: {3}`n`nThe created deployment stays in Configuration Manager." -f
+        $text = ("{0} was created, but its audit record could not be written: {1}`n`nLater rings were not created. Created: {2}`nNot Created: {3}`n`nThe created deployment stays in Configuration Manager." -f
             (Get-RingLabel -Ring $failedRing), $failure.Error, $createdText, ($notCreated -join ', '))
         [void](Show-ThemedMessage -Owner $window -Title 'Ring Run Stopped: Audit Failure' -Message $text -Buttons OK -Icon Warn)
     }
     else {
-        $text = ("{0} failed: {1}`n`nCreated: {2}`nNot created: {3}`n`nThe created deployments stay in Configuration Manager." -f
+        $text = ("{0} failed: {1}`n`nCreated: {2}`nNot Created: {3}`n`nThe created deployments stay in Configuration Manager." -f
             (Get-RingLabel -Ring $failedRing), $failure.Error, $createdText, ($notCreated -join ', '))
         [void](Show-ThemedMessage -Owner $window -Title 'Ring Run Stopped' -Message $text -Buttons OK -Icon Error)
     }
@@ -3819,7 +3820,7 @@ function Invoke-RingCreateHeld {
     if ($out -and $out.RowCheck) { @($Validated.Rows)[0].Checks = [string]$out.RowCheck }
     if ($work.Error -or -not $out -or -not $out.Title) {
         if ($work.Error) {
-            $path = if ($out -and $out.RunPath) { ("`n`nRun file: {0}. Refresh Open Runs to reconcile it; do not create ring 1 by hand before that." -f $out.RunPath) } else { "`n`nNo run file was written. Nothing was created." }
+            $path = if ($out -and $out.RunPath) { ("`n`nRun File: {0}. Refresh Open Runs to reconcile it; do not create ring 1 by hand before that." -f $out.RunPath) } else { "`n`nNo run file was written. Nothing was created." }
             Show-DhNotice -Title 'Ring Deployment' -Status 'Ring run stopped by an error.' -Icon Error -Message ((Get-DhWorkErrorText -Work $work) + $path)
         }
         else {
@@ -4299,10 +4300,10 @@ function Get-RolloutSettingsFromUi {
         RolloutLimitingWorkstation = ([string]$txtRoLimitWorkstation.Text).Trim()
         RolloutLimitingTest        = ([string]$txtRoLimitTest.Text).Trim()
         RolloutTestCollection      = ([string]$txtRoTestCollection.Text).Trim()
-        RolloutRefreshDays         = (& $num $txtRoRefresh 'Refresh days' 0)
+        RolloutRefreshDays         = (& $num $txtRoRefresh 'Refresh Days' 0)
         RolloutAvailableDelayHours = (& $num $txtRoDelay 'Available in' 0)
-        RolloutTestDeadlineHours   = (& $num $txtRoTestDeadline 'Test deadline' 1)
-        RolloutProdDeadlineHours   = (& $num $txtRoProdDeadline 'Production deadline' 1)
+        RolloutTestDeadlineHours   = (& $num $txtRoTestDeadline 'Test Deadline' 1)
+        RolloutProdDeadlineHours   = (& $num $txtRoProdDeadline 'Production Deadline' 1)
         RolloutNotification        = $(if ($cboRoNotification.SelectedItem) { [string]$cboRoNotification.SelectedItem.Tag } else { 'DisplayAll' })
     }
     if ([string]::IsNullOrWhiteSpace($prefs.RolloutNameTemplate)) { $errors.Add('The name template is empty.') }
@@ -4559,7 +4560,7 @@ function Show-RolloutImportDialog {
     $script:RolloutDialogResult = $null
     $btnFile.Add_Click({
         $ofd = New-Object Microsoft.Win32.OpenFileDialog
-        $ofd.Filter = 'CSV and text files (*.csv;*.txt)|*.csv;*.txt|All files (*.*)|*.*'
+        $ofd.Filter = 'CSV and Text Files (*.csv;*.txt)|*.csv;*.txt|All Files (*.*)|*.*'
         if ($ofd.ShowDialog($dlg)) {
             try { $txtList.Text = [System.IO.File]::ReadAllText($ofd.FileName) }
             catch { [void](Show-ThemedMessage -Owner $dlg -Title 'Import List' -Message 'The file could not be read.' -Buttons OK -Icon Error) }
@@ -5063,7 +5064,7 @@ function Show-FailedApplicationDeploymentDevicesDialog {
         $safeName = ([string]$deployment.Application -replace '[^A-Za-z0-9._-]+', '-')
         $dlgSave = New-Object System.Windows.Forms.SaveFileDialog
         $dlgSave.Title = 'Export Failed Devices as CSV'
-        $dlgSave.Filter = 'CSV files (*.csv)|*.csv'
+        $dlgSave.Filter = 'CSV Files (*.csv)|*.csv'
         $dlgSave.FileName = ('failed-devices-{0}-{1}.csv' -f $safeName, (Get-Date -Format 'yyyyMMdd-HHmmss'))
         if ($dlgSave.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             try {
@@ -5237,7 +5238,7 @@ $script:RefreshApplyTemplateCombo = {
     try {
         $cboApplyTemplate.Items.Clear()
         $sentinel = New-Object System.Windows.Controls.ComboBoxItem
-        $sentinel.Content = '(Select a template...)'
+        $sentinel.Content = '(Select a Template...)'
         $sentinel.Tag = $null
         [void]$cboApplyTemplate.Items.Add($sentinel)
 

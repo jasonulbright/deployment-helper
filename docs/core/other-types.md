@@ -4,7 +4,7 @@ The **Packages**, **Task Sequences** and **Software Update Groups** views use th
 
 ## What it does
 
-Each view picks an object and a device collection and runs five checks before it creates the deployment. The first check names the type: `Package and program exist`, `Task sequence exists` or `Software update group exists`. The other four checks are the same. For a task sequence and a software update group, the content check passes without checking the distribution. Five passing checks do not confirm that the content is distributed. Verify the content distribution separately.
+Each view picks an object and a device collection and runs five checks before it creates the deployment. The first check names the type: `Package and Program Exist`, `Task Sequence Exists` or `Software Update Group Exists`. The other four checks are the same. For a task sequence and a software update group, the content check passes without checking the distribution. Five passing checks do not confirm that the content is distributed. Verify the content distribution separately.
 
 ## When to use it
 
@@ -29,7 +29,7 @@ Use it to deploy a classic package and program, a task sequence or a software up
 ### Task sequences
 
 1. Select **Task Sequences** in the sidebar.
-2. Select the task sequence and the collection. Set **Availability**. The options include **Show task sequence progress on client**.
+2. Select the task sequence and the collection. Set **Availability**. The options include **Show Task Sequence Progress on Client**.
 3. Select **Validate**, then **Deploy**.
 
 ![The Task Sequences form](../images/task-sequences-form.png)
@@ -37,7 +37,7 @@ Use it to deploy a classic package and program, a task sequence or a software up
 ### Software update groups
 
 1. Select **Software Update Groups** in the sidebar.
-2. Select the software update group and the collection. The options include **Fall back to Microsoft Update if no distribution point has content**, **Allow fallback to neighbor boundary groups** and **Require post-reboot full scan**.
+2. Select the software update group and the collection. The options include **Fall Back to Microsoft Update If No Distribution Point Has Content**, **Allow Fallback to Neighbor Boundary Groups** and **Require Post-Reboot Full Scan**.
 3. Select **Validate**, then **Deploy**.
 
 ![The Software Update Groups form](../images/sug-form.png)
@@ -53,8 +53,8 @@ The controls are those of [Application deployment](apps.md), plus:
 | **Program** | Package | The program to deploy. |
 | **Fast Network**, **Slow Network**, **Rerun Behavior** | Package | How the client downloads and reruns the program. |
 | **Availability** | Task sequence | The clients or media that get the task sequence. |
-| **Show task sequence progress on client** | Task sequence | Shows the progress. |
-| **Fall back to Microsoft Update if no distribution point has content** and the next two | Software update group | Fallback and scan options. The first option lets clients download from Microsoft Update when no distribution point has the updates. |
+| **Show Task Sequence Progress on Client** | Task sequence | Shows the progress. |
+| **Fall Back to Microsoft Update If No Distribution Point Has Content** and the next two | Software update group | Fallback and scan options. The first option lets clients download from Microsoft Update when no distribution point has the updates. |
 
 ## Limits
 

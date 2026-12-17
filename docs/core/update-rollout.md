@@ -73,9 +73,9 @@ The **Settings** area keeps its values. The tool saves a value when you leave th
 | **Server Limit**, **Workstation Limit** | The limiting collection of the Server collections and of the Workstation collections. A name or a collection ID. |
 | **Test Limit** | The limiting collection of a test collection that the view makes. |
 | **Test Collection** | An existing test collection for every row. Empty makes one for each application. |
-| **Refresh days** | The days between membership updates of a new collection. 0 means manual updates only. |
+| **Refresh Days** | The days between membership updates of a new collection. 0 means manual updates only. |
 | **Available in (h)** | The hours from the start of a step until the deployment is available. |
-| **Test deadline (h)**, **Production deadline (h)** | The hours from the available time to the deadline. 1 or more. |
+| **Test Deadline (h)**, **Production Deadline (h)** | The hours from the available time to the deadline. 1 or more. |
 | **Notification** | What the user sees when the deployment is available. |
 
 The purpose of every deployment is Required. The view does not change the supersedence behavior of the application.
@@ -95,7 +95,7 @@ Select **Preview Plan**. The view builds the plan, then checks each item:
 
 The grid shows the member count and the status of each item: **Ready**, **Exists** (reused) or **Blocked**. **Details** gives the reason of a blocked item. A blocked test item prevents Step 1.
 
-Select **Dry run** to run a step without a change. The log lists what the step would do. A dry run creates nothing and writes nothing to the audit log.
+Select **Dry Run** to run a step without a change. The log lists what the step would do. A dry run creates nothing and writes nothing to the audit log.
 
 ### Step 1: deploy to test
 
@@ -140,7 +140,7 @@ Limits of the compare:
 |---|---|
 | **Add Applications...**, **Import List...**, **Look Up Names**, **Remove** | Fill and edit the rows. |
 | **Settings** | Name template, folder, limiting collections, times and notification. |
-| **Dry run** | Show what a step does without a change. |
+| **Dry Run** | Show what a step does without a change. |
 | **Open Run** | Load a saved run. |
 | **Preview Plan** | Check the plan and count the members. |
 | **Step 1: Deploy to Test**, **Step 2: Create Production** | Run a step after a confirmation. |

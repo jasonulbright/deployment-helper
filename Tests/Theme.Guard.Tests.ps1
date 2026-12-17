@@ -317,6 +317,103 @@ Describe 'No banned word in the UI text and the documents (c)' {
         @($bad) | Should -BeNullOrEmpty
     }
 
+    # The tests above read the buttons, the titles and the headers. The tests below read the other texts that a user reads as a name:
+    # the check boxes, the radio buttons, the list entries, the field labels, the check names, the file dialog filters and the labels that the script sets.
+    It 'uses Title Case for every check box, radio button and list entry of the XAML' {
+        $bad = @()
+        $count = 0
+        foreach ($d in $script:XamlDocs) {
+            [xml]$x = $d.Text
+            foreach ($n in @($x.SelectNodes("//*[local-name()='CheckBox' or local-name()='RadioButton' or local-name()='ComboBoxItem' or local-name()='ListBoxItem'][@Content]"))) {
+                $v = $n.GetAttribute('Content')
+                if ([string]::IsNullOrWhiteSpace($v) -or $v -match '[{$]' -or $v -notmatch '[A-Za-z]') { continue }
+                $count++
+                if (-not (Test-TitleCaseLabel $v)) { $bad += ('{0}: {1}' -f $d.Source, $v) }
+            }
+        }
+        $count | Should -BeGreaterThan 30
+        @($bad | Select-Object -Unique) | Should -BeNullOrEmpty
+    }
+
+    It 'uses Title Case for every field label and every check name of the XAML' {
+        $bad = @()
+        $count = 0
+        $xamlNs = 'http://schemas.microsoft.com/winfx/2006/xaml'
+        foreach ($d in $script:XamlDocs) {
+            [xml]$x = $d.Text
+            foreach ($n in @($x.SelectNodes("//*[local-name()='TextBlock'][@Text]"))) {
+                $v = $n.GetAttribute('Text')
+                $name = $n.GetAttribute('Name', $xamlNs)
+                if ($v -match '[{$]' -or $v -notmatch '[A-Za-z]') { continue }
+                if ($v -notmatch ':\s*$' -and $name -notmatch '^lblCheck\d$') { continue }
+                $count++
+                if (-not (Test-TitleCaseLabel $v)) { $bad += ('{0}: {1}' -f $d.Source, $v) }
+            }
+        }
+        $count | Should -BeGreaterThan 30
+        @($bad | Select-Object -Unique) | Should -BeNullOrEmpty
+    }
+
+    It 'uses Title Case for the labels, the list entries, the check names and the file dialog filters that the script sets' {
+        $shell = Get-Content -LiteralPath $script:ShellPath -Raw
+        $bad = @()
+        $count = 0
+        $patterns = @(
+            '\bContent\s*=\s*''([^''$]+)'''                       # a check box, a radio button, a button or a list entry
+            '\.Content\s*=\s*\(''([^''$]+)'''                     # a button text that the script builds, for example the distribution point group count
+            '\.Text\s*=\s*''([^''$]+:)'''                         # a field label with a colon
+            '\bCheck1Text\s*=\s*''([^'']+)'''                     # the name of the first check
+            '\bTargetLabel\s*=\s*''([^'']+)'''                    # the label of the object field
+            '(?m)^\s*Header\s*=\s*''([^'']+)'''                   # the header of a view
+            '\$txtModuleHeader\.Text\s*=\s*''([^'']+)'''          # the header of the Ring Deployment view and of the Update Rollout view
+            '\bLabelText\s+''([^'']+)'''                          # the label of the notification list
+        )
+        foreach ($pattern in $patterns) {
+            foreach ($m in [regex]::Matches($shell, $pattern)) {
+                $count++
+                if (-not (Test-TitleCaseLabel $m.Groups[1].Value)) { $bad += ('{0}: {1}' -f $script:ShellName, $m.Groups[1].Value) }
+            }
+        }
+        # The file dialog filter: "Description|pattern|Description|pattern". Each description is a list entry.
+        foreach ($m in [regex]::Matches($shell, '\bFilter\s*=\s*''([^'']+\|[^'']+)''')) {
+            $parts = $m.Groups[1].Value -split '\|'
+            for ($i = 0; $i -lt $parts.Count; $i += 2) {
+                $count++
+                $description = $parts[$i] -replace '\s*\([^)]*\)\s*$', ''
+                if (-not (Test-TitleCaseLabel $description)) { $bad += ('{0}: filter {1}' -f $script:ShellName, $parts[$i]) }
+            }
+        }
+        $count | Should -BeGreaterThan 40
+        @($bad | Select-Object -Unique) | Should -BeNullOrEmpty
+    }
+
+    It 'uses Title Case for the field labels inside the messages that the script shows' {
+        $shell = Get-Content -LiteralPath $script:ShellPath -Raw
+        foreach ($label in 'Not Created:', 'Not Sent:', 'Run File:', 'Time Basis:') {
+            $shell.Contains($label) | Should -BeTrue -Because ('the label "{0}" is in the script' -f $label)
+            $shell.Contains($label.Substring(0, 1) + $label.Substring(1).ToLowerInvariant()) | Should -BeFalse -Because ('the label "{0}" has one case only' -f $label)
+        }
+    }
+
+    It 'keeps the stored value of the stale unit while the list shows Title Case entries' {
+        $shell = Get-Content -LiteralPath $script:ShellPath -Raw
+        $shell | Should -Match 'foreach \(\$u in ''Hours'', ''Days''\)'
+        $shell | Should -Match 'Prefs\[''HandoffStaleUnit''\] = \(\[string\]\$cboUnit\.SelectedItem\)\.ToLowerInvariant\(\)'
+    }
+
+    It 'checks Title Case of a label (the check itself)' {
+        Test-TitleCaseLabel 'Test Deadline (h):' | Should -BeTrue
+        Test-TitleCaseLabel 'Hold Later Rings (create ring 1 now, promote the rest)' | Should -BeTrue
+        Test-TitleCaseLabel '(Select a Template...)' | Should -BeTrue
+        Test-TitleCaseLabel 'All {0} DP Groups Selected' | Should -BeTrue
+        Test-TitleCaseLabel 'Fall Back to Microsoft Update If No Distribution Point Has Content' | Should -BeTrue
+        Test-TitleCaseLabel 'Test deadline (h):' | Should -BeFalse
+        Test-TitleCaseLabel 'Allow download on metered network' | Should -BeFalse
+        Test-TitleCaseLabel '(Select a template...)' | Should -BeFalse
+        Test-TitleCaseLabel 'All {0} DP groups selected' | Should -BeFalse
+        Test-TitleCaseLabel 'Fall Back to Microsoft Update if No Distribution Point Has Content' | Should -BeFalse
+    }
+
     It 'checks Title Case (the check itself)' {
         Test-TitleCase 'Refresh and Reconcile' | Should -BeTrue
         Test-TitleCase 'Select DP Groups...' | Should -BeTrue
