@@ -397,8 +397,8 @@ Describe 'No banned word in the UI text and the documents (c)' {
 
     It 'keeps the stored value of the stale unit while the list shows Title Case entries' {
         $shell = Get-Content -LiteralPath $script:ShellPath -Raw
-        $shell | Should -Match "foreach \(\$u in 'Hours', 'Days'\)"
-        $shell | Should -Match "\$global:Prefs\['HandoffStaleUnit'\] = \(\[string\]\$cboUnit\.SelectedItem\)\.ToLowerInvariant\(\)"
+        $shell | Should -Match 'foreach \(\$u in ''Hours'', ''Days''\)'
+        $shell | Should -Match 'Prefs\[''HandoffStaleUnit''\] = \(\[string\]\$cboUnit\.SelectedItem\)\.ToLowerInvariant\(\)'
     }
 
     It 'checks Title Case of a label (the check itself)' {
