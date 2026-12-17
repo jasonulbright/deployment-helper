@@ -35,7 +35,7 @@ Select **Ring Deployment** in the sidebar.
 
 ![The ring plan list](../images/rings-plan-list.png)
 
-4. Set the **Plan Start**. Select **Hold later rings** to create ring 1 now and promote the others later.
+4. Set the **Plan Start**. Select **Hold Later Rings** to create ring 1 now and promote the others later.
 
 ### Import the plan from Update Planner
 
@@ -79,7 +79,7 @@ This is the default. The tool creates every ring now, with future available time
 
 ### Hold later rings
 
-With **Hold later rings**, or `"HoldLaterRings": true` in the plan, the tool writes a run file, records ring 1 as creating and creates it. The other rings stay held.
+With **Hold Later Rings**, or `"HoldLaterRings": true` in the plan, the tool writes a run file, records ring 1 as creating and creates it. The other rings stay held.
 
 **Open Runs** shows each ring of each open run with live counts from the site: targeted, success, error and in progress. **Promote** on the next held ring creates it after the five checks run again. Promote reads the run file again first. It refuses when the ring is no longer held or when another session holds the run lock. `SuccessThresholdPercent` of a ring is the success rate that the ring must reach before Promote is available for the next ring. Promote never runs by itself.
 
@@ -87,7 +87,7 @@ If the deadline of a held ring has passed when you promote it, Promote moves tha
 
 ### Refresh and Reconcile
 
-Select **Refresh and Reconcile** to read the live counts. The site summarizes a new deployment on its own schedule. Until then the ring shows no counts, and a threshold on it keeps Promote disabled. Reconcile marks a ring **Removed** only when the deployment is gone from the site. It moves a finished run to the `closed` subfolder. Select **Show closed runs** to see finished runs.
+Select **Refresh and Reconcile** to read the live counts. The site summarizes a new deployment on its own schedule. Until then the ring shows no counts, and a threshold on it keeps Promote disabled. Reconcile marks a ring **Removed** only when the deployment is gone from the site. It moves a finished run to the `closed` subfolder. Select **Show Closed Runs** to see finished runs.
 
 ![The Open Runs list](../images/rings-runs.png)
 
@@ -118,9 +118,9 @@ Every ring deployment writes one audit record with `PlanName`, `RingIndex`, `Rin
 | **Ring Plan**, **Reload**, **Open Folder** | Pick, reload and find the plans. |
 | **Import Plan**, **Planned Updates...** | Copy the plan that Update Planner left for the site into the list. Show the planned updates of the selected plan (read only). |
 | **Plan Start**, **Expand** | Compute the dates of each ring. |
-| **Hold later rings** | Create ring 1 now and promote the others later. |
+| **Hold Later Rings** | Create ring 1 now and promote the others later. |
 | **Set Collection...**, **Validate**, **Create Deployments** | Set the collections, check and create. |
-| **Refresh and Reconcile**, **Show closed runs** | Read the live counts and show finished runs. |
+| **Refresh and Reconcile**, **Show Closed Runs** | Read the live counts and show finished runs. |
 
 The run-state folder is set in [Options dialog](options.md). The default is `Rings\runs`.
 

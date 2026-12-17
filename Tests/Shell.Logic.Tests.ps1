@@ -126,20 +126,20 @@ Describe 'Update-DPPickerButtonLabel' {
         $global:DPGroupsCache = @('A', 'B', 'C')
         $global:SelectedDPGroups = @('A', 'B', 'C')
         Update-DPPickerButtonLabel
-        $btnDPPicker.Content | Should -Be 'All 3 DP groups selected'
+        $btnDPPicker.Content | Should -Be 'All 3 DP Groups Selected'
     }
 
     It 'counts the selected groups of the loaded ones' {
         $global:DPGroupsCache = @('A', 'B', 'C')
         $global:SelectedDPGroups = @('A')
         Update-DPPickerButtonLabel
-        $btnDPPicker.Content | Should -Be '1 of 3 DP groups selected'
+        $btnDPPicker.Content | Should -Be '1 of 3 DP Groups Selected'
     }
 
     It 'never shows more selected groups than the total when the list is not loaded' {
         $global:SelectedDPGroups = @('A', 'B')
         Update-DPPickerButtonLabel
-        $btnDPPicker.Content | Should -Be '2 of 2 DP groups selected'
+        $btnDPPicker.Content | Should -Be '2 of 2 DP Groups Selected'
     }
 }
 

@@ -386,7 +386,7 @@
                         <!-- Time basis -->
                         <TextBlock x:Name="lblTimeBasis" Grid.Row="7" Grid.Column="0" Text="Time Basis:" Style="{StaticResource FormLabelStyle}" Margin="0,0,12,8"/>
                         <StackPanel Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,0,0,8">
-                            <RadioButton x:Name="radLocalTime" Content="Local time" GroupName="TimeBasis" IsChecked="True" FontSize="12" VerticalAlignment="Center" Margin="0,0,16,0" ToolTip="Use the local time of each device for the available time and the deadline."/>
+                            <RadioButton x:Name="radLocalTime" Content="Local Time" GroupName="TimeBasis" IsChecked="True" FontSize="12" VerticalAlignment="Center" Margin="0,0,16,0" ToolTip="Use the local time of each device for the available time and the deadline."/>
                             <RadioButton x:Name="radUtc"       Content="UTC"        GroupName="TimeBasis" FontSize="12" VerticalAlignment="Center" ToolTip="Use UTC for the available time and the deadline."/>
                         </StackPanel>
 
@@ -403,53 +403,53 @@
 
                         <!-- Required-only: override service window + reboot outside -->
                         <StackPanel x:Name="pnlRequiredOptions" Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Vertical" Margin="0,0,0,8" Visibility="Collapsed">
-                            <CheckBox x:Name="chkOverrideSW"   Content="Override maintenance window"    FontSize="12" Margin="0,0,0,4" ToolTip="Allow the deployment to run outside the maintenance windows of the collection."/>
-                            <CheckBox x:Name="chkRebootOutSW"  Content="Allow restart outside maintenance window" FontSize="12" Margin="0,0,0,4" ToolTip="Allow a restart that the deployment needs to happen outside the maintenance windows."/>
-                            <CheckBox x:Name="chkMetered"      Content="Allow download on metered network" FontSize="12" Margin="0,0,0,0" ToolTip="Allow devices on a metered network to download the content."/>
+                            <CheckBox x:Name="chkOverrideSW"   Content="Override Maintenance Window"    FontSize="12" Margin="0,0,0,4" ToolTip="Allow the deployment to run outside the maintenance windows of the collection."/>
+                            <CheckBox x:Name="chkRebootOutSW"  Content="Allow Restart Outside Maintenance Window" FontSize="12" Margin="0,0,0,4" ToolTip="Allow a restart that the deployment needs to happen outside the maintenance windows."/>
+                            <CheckBox x:Name="chkMetered"      Content="Allow Download on Metered Network" FontSize="12" Margin="0,0,0,0" ToolTip="Allow devices on a metered network to download the content."/>
                         </StackPanel>
 
                         <!-- Packages-only checkboxes; the network and rerun rows are rows 10-12. -->
                         <StackPanel x:Name="pnlPackageOptions" Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Vertical" Margin="0,0,0,8" Visibility="Collapsed">
-                            <CheckBox x:Name="chkPkgOverrideSW"   Content="Override maintenance window"             FontSize="12" Margin="0,0,0,4" ToolTip="Allow the deployment to run outside the maintenance windows of the collection."/>
-                            <CheckBox x:Name="chkPkgRebootOutSW"  Content="Allow restart outside maintenance window" FontSize="12" Margin="0,0,0,4" ToolTip="Allow a restart that the deployment needs to happen outside the maintenance windows."/>
-                            <CheckBox x:Name="chkPkgMetered"      Content="Allow download on metered network"       FontSize="12" Margin="0,0,0,0" ToolTip="Allow devices on a metered network to download the content."/>
+                            <CheckBox x:Name="chkPkgOverrideSW"   Content="Override Maintenance Window"             FontSize="12" Margin="0,0,0,4" ToolTip="Allow the deployment to run outside the maintenance windows of the collection."/>
+                            <CheckBox x:Name="chkPkgRebootOutSW"  Content="Allow Restart Outside Maintenance Window" FontSize="12" Margin="0,0,0,4" ToolTip="Allow a restart that the deployment needs to happen outside the maintenance windows."/>
+                            <CheckBox x:Name="chkPkgMetered"      Content="Allow Download on Metered Network"       FontSize="12" Margin="0,0,0,0" ToolTip="Allow devices on a metered network to download the content."/>
                         </StackPanel>
 
                         <TextBlock x:Name="lblPkgFastNetwork" Grid.Row="10" Grid.Column="0" Text="Fast Network:" Style="{StaticResource FormLabelStyle}" Margin="0,0,12,8" Visibility="Collapsed"/>
                         <ComboBox  x:Name="cboPkgFastNetwork" Grid.Row="10" Grid.Column="1" Grid.ColumnSpan="2" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" ToolTip="Select how a device on a fast network runs the program.">
-                            <ComboBoxItem Tag="DownloadContentFromDistributionPointAndRunLocally" Content="Download content from distribution point and run locally" IsSelected="True"/>
-                            <ComboBoxItem Tag="RunProgramFromDistributionPoint"                    Content="Run program from distribution point"/>
+                            <ComboBoxItem Tag="DownloadContentFromDistributionPointAndRunLocally" Content="Download Content from Distribution Point and Run Locally" IsSelected="True"/>
+                            <ComboBoxItem Tag="RunProgramFromDistributionPoint"                    Content="Run Program from Distribution Point"/>
                         </ComboBox>
                         <TextBlock x:Name="lblPkgSlowNetwork" Grid.Row="11" Grid.Column="0" Text="Slow Network:" Style="{StaticResource FormLabelStyle}" Margin="0,0,12,8" Visibility="Collapsed"/>
                         <ComboBox  x:Name="cboPkgSlowNetwork" Grid.Row="11" Grid.Column="1" Grid.ColumnSpan="2" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" ToolTip="Select how a device on a slow network runs the program, or not at all.">
-                            <ComboBoxItem Tag="DoNotRunProgram"                                 Content="Do not run program" IsSelected="True"/>
-                            <ComboBoxItem Tag="DownloadContentFromDistributionPointAndLocally"  Content="Download content from distribution point and run locally"/>
-                            <ComboBoxItem Tag="RunProgramFromDistributionPoint"                 Content="Run program from distribution point"/>
+                            <ComboBoxItem Tag="DoNotRunProgram"                                 Content="Do Not Run Program" IsSelected="True"/>
+                            <ComboBoxItem Tag="DownloadContentFromDistributionPointAndLocally"  Content="Download Content from Distribution Point and Run Locally"/>
+                            <ComboBoxItem Tag="RunProgramFromDistributionPoint"                 Content="Run Program from Distribution Point"/>
                         </ComboBox>
                         <TextBlock x:Name="lblPkgRerun" Grid.Row="12" Grid.Column="0" Text="Rerun Behavior:" Style="{StaticResource FormLabelStyle}" Margin="0,0,12,8" Visibility="Collapsed"/>
                         <ComboBox  x:Name="cboPkgRerun" Grid.Row="12" Grid.Column="1" Grid.ColumnSpan="2" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" ToolTip="Select when the program runs again on a device that already ran it.">
-                            <ComboBoxItem Tag="NeverRerunDeployedProgram"         Content="Never rerun deployed program" IsSelected="True"/>
-                            <ComboBoxItem Tag="AlwaysRerunProgram"                Content="Always rerun program"/>
-                            <ComboBoxItem Tag="RerunIfFailedPreviousAttempt"      Content="Rerun if failed previous attempt"/>
-                            <ComboBoxItem Tag="RerunIfSucceededOnPreviousAttempt" Content="Rerun if succeeded on previous attempt"/>
+                            <ComboBoxItem Tag="NeverRerunDeployedProgram"         Content="Never Rerun Deployed Program" IsSelected="True"/>
+                            <ComboBoxItem Tag="AlwaysRerunProgram"                Content="Always Rerun Program"/>
+                            <ComboBoxItem Tag="RerunIfFailedPreviousAttempt"      Content="Rerun If Failed Previous Attempt"/>
+                            <ComboBoxItem Tag="RerunIfSucceededOnPreviousAttempt" Content="Rerun If Succeeded on Previous Attempt"/>
                         </ComboBox>
 
                         <!-- Task Sequence-only options -->
                         <StackPanel x:Name="pnlTaskSequenceOptions" Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Vertical" Margin="0,0,0,8" Visibility="Collapsed">
-                            <CheckBox x:Name="chkTsOverrideSW"   Content="Override maintenance window" FontSize="12" Margin="0,0,0,4" ToolTip="Allow the deployment to run outside the maintenance windows of the collection."/>
-                            <CheckBox x:Name="chkTsRebootOutSW"  Content="Allow restart outside maintenance window"         FontSize="12" Margin="0,0,0,4" ToolTip="Allow a restart that the deployment needs to happen outside the maintenance windows."/>
-                            <CheckBox x:Name="chkTsMetered"      Content="Allow download on metered network" FontSize="12" Margin="0,0,0,4" ToolTip="Allow devices on a metered network to download the content."/>
-                            <CheckBox x:Name="chkShowProgress"   Content="Show task sequence progress on client" FontSize="12" Margin="0,0,0,0" IsChecked="True" ToolTip="Show the task sequence progress to the user on the device."/>
+                            <CheckBox x:Name="chkTsOverrideSW"   Content="Override Maintenance Window" FontSize="12" Margin="0,0,0,4" ToolTip="Allow the deployment to run outside the maintenance windows of the collection."/>
+                            <CheckBox x:Name="chkTsRebootOutSW"  Content="Allow Restart Outside Maintenance Window"         FontSize="12" Margin="0,0,0,4" ToolTip="Allow a restart that the deployment needs to happen outside the maintenance windows."/>
+                            <CheckBox x:Name="chkTsMetered"      Content="Allow Download on Metered Network" FontSize="12" Margin="0,0,0,4" ToolTip="Allow devices on a metered network to download the content."/>
+                            <CheckBox x:Name="chkShowProgress"   Content="Show Task Sequence Progress on Client" FontSize="12" Margin="0,0,0,0" IsChecked="True" ToolTip="Show the task sequence progress to the user on the device."/>
                         </StackPanel>
 
                         <!-- SUG-only options -->
                         <StackPanel x:Name="pnlSUGOptions" Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Vertical" Margin="0,0,0,8" Visibility="Collapsed">
-                            <CheckBox x:Name="chkSugOverrideSW"   Content="Override maintenance window" FontSize="12" Margin="0,0,0,4" ToolTip="Allow the deployment to run outside the maintenance windows of the collection."/>
-                            <CheckBox x:Name="chkSugAllowRestart" Content="Allow restart outside maintenance window"         FontSize="12" Margin="0,0,0,4" ToolTip="Allow a restart that the deployment needs to happen outside the maintenance windows."/>
-                            <CheckBox x:Name="chkSugMetered"      Content="Allow download on metered network" FontSize="12" Margin="0,0,0,4" ToolTip="Allow devices on a metered network to download the content."/>
-                            <CheckBox x:Name="chkMSFallback"       Content="Fall back to Microsoft Update if no distribution point has content" FontSize="12" Margin="0,0,0,4" ToolTip="Let devices get the updates from Microsoft Update when no distribution point has them."/>
-                            <CheckBox x:Name="chkBoundaryFallback" Content="Allow fallback to neighbor boundary groups" FontSize="12" Margin="0,0,0,4" IsChecked="True" ToolTip="Let devices use a neighbor boundary group when their own group has no content."/>
-                            <CheckBox x:Name="chkFullScan"         Content="Require post-reboot full scan" FontSize="12" Margin="0,0,0,0" IsChecked="True" ToolTip="Run a full software updates scan on the device after the restart."/>
+                            <CheckBox x:Name="chkSugOverrideSW"   Content="Override Maintenance Window" FontSize="12" Margin="0,0,0,4" ToolTip="Allow the deployment to run outside the maintenance windows of the collection."/>
+                            <CheckBox x:Name="chkSugAllowRestart" Content="Allow Restart Outside Maintenance Window"         FontSize="12" Margin="0,0,0,4" ToolTip="Allow a restart that the deployment needs to happen outside the maintenance windows."/>
+                            <CheckBox x:Name="chkSugMetered"      Content="Allow Download on Metered Network" FontSize="12" Margin="0,0,0,4" ToolTip="Allow devices on a metered network to download the content."/>
+                            <CheckBox x:Name="chkMSFallback"       Content="Fall Back to Microsoft Update If No Distribution Point Has Content" FontSize="12" Margin="0,0,0,4" ToolTip="Let devices get the updates from Microsoft Update when no distribution point has them."/>
+                            <CheckBox x:Name="chkBoundaryFallback" Content="Allow Fallback to Neighbor Boundary Groups" FontSize="12" Margin="0,0,0,4" IsChecked="True" ToolTip="Let devices use a neighbor boundary group when their own group has no content."/>
+                            <CheckBox x:Name="chkFullScan"         Content="Require Post-Reboot Full Scan" FontSize="12" Margin="0,0,0,0" IsChecked="True" ToolTip="Run a full software updates scan on the device after the restart."/>
                         </StackPanel>
                     </Grid>
 
@@ -459,23 +459,23 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                 <TextBlock x:Name="glyphCheck1" Text="&#x22EF;" Style="{StaticResource CheckGlyphStyle}"/>
-                                <TextBlock x:Name="lblCheck1"   Text="Application exists in Configuration Manager" Style="{StaticResource CheckLabelStyle}"/>
+                                <TextBlock x:Name="lblCheck1"   Text="Application Exists in Configuration Manager" Style="{StaticResource CheckLabelStyle}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                 <TextBlock x:Name="glyphCheck2" Text="&#x22EF;" Style="{StaticResource CheckGlyphStyle}"/>
-                                <TextBlock x:Name="lblCheck2"   Text="Content distributed to DPs"             Style="{StaticResource CheckLabelStyle}"/>
+                                <TextBlock x:Name="lblCheck2"   Text="Content Distributed to DPs"             Style="{StaticResource CheckLabelStyle}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                 <TextBlock x:Name="glyphCheck3" Text="&#x22EF;" Style="{StaticResource CheckGlyphStyle}"/>
-                                <TextBlock x:Name="lblCheck3"   Text="Collection valid (device, not user)"    Style="{StaticResource CheckLabelStyle}"/>
+                                <TextBlock x:Name="lblCheck3"   Text="Collection Valid (device, not user)"    Style="{StaticResource CheckLabelStyle}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                 <TextBlock x:Name="glyphCheck4" Text="&#x22EF;" Style="{StaticResource CheckGlyphStyle}"/>
-                                <TextBlock x:Name="lblCheck4"   Text="Collection safe (not built-in SMS*)"    Style="{StaticResource CheckLabelStyle}"/>
+                                <TextBlock x:Name="lblCheck4"   Text="Collection Safe (not built-in SMS*)"    Style="{StaticResource CheckLabelStyle}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="glyphCheck5" Text="&#x22EF;" Style="{StaticResource CheckGlyphStyle}"/>
-                                <TextBlock x:Name="lblCheck5"   Text="No duplicate deployment"                Style="{StaticResource CheckLabelStyle}"/>
+                                <TextBlock x:Name="lblCheck5"   Text="No Duplicate Deployment"                Style="{StaticResource CheckLabelStyle}"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -527,8 +527,8 @@
                                   FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,8,0,8" ToolTip="Select the type of object to deploy in rings.">
                             <ComboBoxItem Content="Application" Tag="Application" IsSelected="True"/>
                             <ComboBoxItem Content="Package" Tag="Package"/>
-                            <ComboBoxItem Content="Task sequence" Tag="TaskSequence"/>
-                            <ComboBoxItem Content="Software update group" Tag="SUG"/>
+                            <ComboBoxItem Content="Task Sequence" Tag="TaskSequence"/>
+                            <ComboBoxItem Content="Software Update Group" Tag="SUG"/>
                         </ComboBox>
 
                         <TextBlock Grid.Row="1" Grid.Column="0" Text="Object:" Style="{StaticResource FormLabelStyle}" Margin="0,0,12,8"/>
@@ -556,7 +556,7 @@
                             <Button x:Name="btnRingExpand" Content="Expand" MinWidth="90" Margin="8,0,0,0"
                                     Style="{StaticResource InlineButtonStyle}"
                                     ToolTip="Calculate the dates of every ring from the plan start."/>
-                            <CheckBox x:Name="chkRingHold" Content="Hold later rings (create ring 1 now, promote the rest)" FontSize="12"
+                            <CheckBox x:Name="chkRingHold" Content="Hold Later Rings (create ring 1 now, promote the rest)" FontSize="12"
                                       VerticalAlignment="Center" Margin="16,0,0,0" ToolTip="Create only ring 1 now and promote the later rings from the Open Runs list."/>
                         </WrapPanel>
 
@@ -622,7 +622,7 @@
                         <Button x:Name="btnRingRefreshRuns" DockPanel.Dock="Right" Content="Refresh and Reconcile" MinWidth="150" Margin="0"
                                 Style="{StaticResource InlineButtonStyle}"
                                 ToolTip="Get the live counts from the site, mark deleted deployments Removed and close finished runs."/>
-                        <CheckBox x:Name="chkRingShowClosed" DockPanel.Dock="Right" Content="Show closed runs" FontSize="12"
+                        <CheckBox x:Name="chkRingShowClosed" DockPanel.Dock="Right" Content="Show Closed Runs" FontSize="12"
                                   VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="List the closed runs instead of the open runs."/>
                     </DockPanel>
                     <DataGrid x:Name="dgRingRuns" Grid.Row="4" Style="{StaticResource ViewDataGrid}" BorderThickness="1" BorderBrush="{DynamicResource MahApps.Brushes.Gray8}"
@@ -768,24 +768,24 @@
                                      Controls:TextBoxHelper.Watermark="Existing collection"
                                      ToolTip="Sets an existing test collection for every row; empty creates one from the template."/>
                             <WrapPanel Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="4" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="Refresh days:" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
+                                <TextBlock Text="Refresh Days:" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoRefresh" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
                                          ToolTip="Sets the days between membership updates of a new collection; 0 means manual updates."/>
                                 <TextBlock Text="Available in (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoDelay" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
                                          ToolTip="Sets the hours from the start of a step until the deployment is available."/>
-                                <TextBlock Text="Test deadline (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
+                                <TextBlock Text="Test Deadline (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoTestDeadline" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
                                          ToolTip="Enter the hours from the available time to the deadline of the test deployment."/>
-                                <TextBlock Text="Production deadline (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
+                                <TextBlock Text="Production Deadline (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoProdDeadline" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
                                          ToolTip="Enter the hours from the available time to the deadline of the production deployment."/>
                                 <TextBlock Text="Notification:" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <ComboBox x:Name="cboRoNotification" Width="210" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0"
                                           ToolTip="Select what the user sees when the deployment is available.">
-                                    <ComboBoxItem Content="Display all" Tag="DisplayAll"/>
-                                    <ComboBoxItem Content="Software Center only" Tag="DisplaySoftwareCenterOnly"/>
-                                    <ComboBoxItem Content="Hide all" Tag="HideAll"/>
+                                    <ComboBoxItem Content="Display All" Tag="DisplayAll"/>
+                                    <ComboBoxItem Content="Software Center Only" Tag="DisplaySoftwareCenterOnly"/>
+                                    <ComboBoxItem Content="Hide All" Tag="HideAll"/>
                                 </ComboBox>
                             </WrapPanel>
                         </Grid>
@@ -794,7 +794,7 @@
                     <WrapPanel Grid.Row="3" Margin="0,10,0,6" Orientation="Horizontal">
                         <TextBlock x:Name="txtRoRunInfo" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="320" Margin="0,0,16,0"
                                    Foreground="{DynamicResource MahApps.Brushes.Gray1}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                            <CheckBox x:Name="chkRoDryRun" Content="Dry run" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0"
+                            <CheckBox x:Name="chkRoDryRun" Content="Dry Run" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0"
                                       ToolTip="Show what a step would do without creating anything or writing to the audit log."/>
                             <ComboBox x:Name="cboRoRuns" Width="230" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,8,0"
                                       ToolTip="Select a saved run; a run keeps the plan between Step 1 and Step 2."/>

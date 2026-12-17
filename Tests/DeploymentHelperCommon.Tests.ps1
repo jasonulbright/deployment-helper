@@ -1049,7 +1049,54 @@ Describe 'Export-DeploymentHistoryHtml' {
         $content = Get-Content -LiteralPath $htmlPath -Raw
         $content | Should -Match '<table>'
         $content | Should -Match 'success'
-        $content | Should -Match 'DeploymentType'
+        $content | Should -Match '<th>Deployment Type</th>'
+        $content | Should -Match '<th>Deployment ID</th>'
+        $content | Should -Not -Match 'DeploymentType'
+    }
+}
+
+Describe 'Saved data from a version with sentence case labels' {
+    # D-103: the labels of the window are in Title Case. The files that the tool saves hold ids and names that the labels do not change.
+    It 'loads a saved template that holds the old notification id and time basis' {
+        $tmplDir = Join-Path $TestDrive 'old-templates'
+        New-Item -ItemType Directory -Path $tmplDir -Force | Out-Null
+        '{"Name":"Old Template","TargetCollectionName":"Pilot","TargetCollectionID":"MCM00010","DeployPurpose":"Required","UserNotification":"DisplaySoftwareCenterOnly","TimeBasedOn":"UTC","OverrideServiceWindow":true,"RebootOutsideServiceWindow":false,"AllowMeteredConnection":true,"AllowBoundaryFallback":true,"AllowMicrosoftUpdate":false,"RequirePostRebootFullScan":true,"DefaultDeadlineOffsetHours":24}' |
+            Set-Content -LiteralPath (Join-Path $tmplDir 'Old Template.json') -Encoding UTF8
+        $t = @(Get-DeploymentTemplates -TemplatePath $tmplDir)
+        $t.Count | Should -Be 1
+        $t[0].Name | Should -Be 'Old Template'
+        $t[0].UserNotification | Should -Be 'DisplaySoftwareCenterOnly'
+        $t[0].TimeBasedOn | Should -Be 'UTC'
+        $t[0].DefaultDeadlineOffsetHours | Should -Be 24
+    }
+
+    It 'loads a saved ring plan that holds the old option ids' {
+        $path = Join-Path $TestDrive 'old-plan.json'
+        '{"Format":"SuiteRingPlan","SchemaVersion":1,"Name":"Old Plan","Description":"Plan from an older version.","HoldLaterRings":true,"TimeBasedOn":"Utc","Rings":[{"Name":"Pilot","CollectionID":"MCM00010","CollectionName":"Pilot","Purpose":"Required","AvailableOffsetDays":0,"DeadlineOffsetDays":3,"UserNotification":"HideAll","TaskSequenceAvailability":"MediaAndPxeHidden","FastNetworkOption":"RunProgramFromDistributionPoint","SlowNetworkOption":"DoNotRunProgram","RerunBehavior":"RerunIfSucceededOnPreviousAttempt"}]}' |
+            Set-Content -LiteralPath $path -Encoding UTF8
+        $plan = Import-RingPlan -Path $path
+        $plan.Name | Should -Be 'Old Plan'
+        @($plan.Rings).Count | Should -Be 1
+        $plan.Rings[0].UserNotification | Should -Be 'HideAll'
+        $plan.Rings[0].TaskSequenceAvailability | Should -Be 'MediaAndPxeHidden'
+        $plan.Rings[0].FastNetworkOption | Should -Be 'RunProgramFromDistributionPoint'
+        $plan.Rings[0].RerunBehavior | Should -Be 'RerunIfSucceededOnPreviousAttempt'
+    }
+
+    It 'reads the stale unit of the preferences as the lower case value that the preferences keep' {
+        ConvertTo-DhStaleHours -Prefs @{ HandoffStaleValue = 12; HandoffStaleUnit = 'hours' } | Should -Be 12
+        ConvertTo-DhStaleHours -Prefs @{ HandoffStaleValue = 2; HandoffStaleUnit = 'days' } | Should -Be 48
+    }
+
+    It 'keeps the ids of the list entries; only the shown text changed' {
+        $xaml = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\MainWindow.xaml'))
+        $shell = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\start-deploymenthelper.ps1'))
+        $tags = @([regex]::Matches($xaml, '<ComboBoxItem[^>]*\bTag="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $expected = @('Application', 'AlwaysRerunProgram', 'DisplayAll', 'DisplaySoftwareCenterOnly', 'DoNotRunProgram', 'DownloadContentFromDistributionPointAndLocally',
+            'DownloadContentFromDistributionPointAndRunLocally', 'HideAll', 'NeverRerunDeployedProgram', 'Package', 'RerunIfFailedPreviousAttempt',
+            'RerunIfSucceededOnPreviousAttempt', 'RunProgramFromDistributionPoint', 'SUG', 'TaskSequence') | Sort-Object -Unique
+        $tags | Should -Be @($expected)
+        foreach ($id in 'Clients', 'ClientsMediaAndPxe', 'MediaAndPxe', 'MediaAndPxeHidden') { $shell | Should -Match ("Tag = '{0}'" -f $id) }
     }
 }
 

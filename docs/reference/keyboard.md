@@ -25,7 +25,7 @@ Select the **Apps** button in the sidebar, then press Tab. The focus goes in thi
 3. The **Application** box and its **Browse...** button.
 4. The **Collection** box and its **Browse...** button.
 5. The purpose buttons **Available** and **Required**.
-6. The two date fields, then the **Notification** list and the **Local time** button.
+6. The two date fields, then the **Notification** list and the **Local Time** button.
 
 ### Keys
 

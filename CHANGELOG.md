@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Write the check boxes, the list entries, the check names, the field labels and the file dialog filters in Title Case. The HTML report of the deployment history shows its column headers in Title Case. Saved settings, templates, plans, run files and the CSV export do not change.
+
 ## [2026.12.13.0040] - 2026-12-13
 
 ## Deploy confirmations name the object and the collection

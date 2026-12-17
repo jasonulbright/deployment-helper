@@ -70,7 +70,7 @@ On first run, two plans are written to `Rings\`: **Workstation-Rings** (QA, Pilo
 
 To run a plan:
 
-1. Select **Ring deployment** in the sidebar.
+1. Select **Ring Deployment** in the sidebar.
 2. Select the object type, then the object. For a package, select the program.
 3. Select the plan and the plan start. Select **Expand** to compute each ring's dates.
 4. Set each ring's collection in the preview, or set `CollectionID` in the plan file. Edits in the preview apply to this run only.
@@ -92,7 +92,7 @@ This is the default. The tool creates every ring now with future available times
 
 ### Hold later rings
 
-Set `"HoldLaterRings": true` in the plan, or select **Hold later rings** before Validate. The tool writes a run file, records ring 1 as creating, then creates it. The other rings stay held.
+Set `"HoldLaterRings": true` in the plan, or select **Hold Later Rings** before Validate. The tool writes a run file, records ring 1 as creating, then creates it. The other rings stay held.
 
 **Open Runs** shows each ring of each open run with live counts from the site: targeted, success, error, and in progress. **Promote** on the next held ring creates it after the five checks run again. Promote reads the run file again first and refuses when the ring is no longer held or another session holds the run lock. If the app stops after starting a create, refresh and reconcile before retrying; the pending ring is adopted when one matching deployment exists, or returned to Held after five minutes with no match. Multiple matches remain blocked until extras are removed.
 
