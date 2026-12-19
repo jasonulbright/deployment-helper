@@ -467,11 +467,11 @@
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                 <TextBlock x:Name="glyphCheck3" Text="&#x22EF;" Style="{StaticResource CheckGlyphStyle}"/>
-                                <TextBlock x:Name="lblCheck3"   Text="Collection Valid (device, not user)"    Style="{StaticResource CheckLabelStyle}"/>
+                                <TextBlock x:Name="lblCheck3"   Text="Collection Valid (Device, Not User)"    Style="{StaticResource CheckLabelStyle}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                 <TextBlock x:Name="glyphCheck4" Text="&#x22EF;" Style="{StaticResource CheckGlyphStyle}"/>
-                                <TextBlock x:Name="lblCheck4"   Text="Collection Safe (not built-in SMS*)"    Style="{StaticResource CheckLabelStyle}"/>
+                                <TextBlock x:Name="lblCheck4"   Text="Collection Safe (Not Built-In SMS*)"    Style="{StaticResource CheckLabelStyle}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="glyphCheck5" Text="&#x22EF;" Style="{StaticResource CheckGlyphStyle}"/>
@@ -556,7 +556,7 @@
                             <Button x:Name="btnRingExpand" Content="Expand" MinWidth="90" Margin="8,0,0,0"
                                     Style="{StaticResource InlineButtonStyle}"
                                     ToolTip="Calculate the dates of every ring from the plan start."/>
-                            <CheckBox x:Name="chkRingHold" Content="Hold Later Rings (create ring 1 now, promote the rest)" FontSize="12"
+                            <CheckBox x:Name="chkRingHold" Content="Hold Later Rings (Create Ring 1 Now, Promote the Rest)" FontSize="12"
                                       VerticalAlignment="Center" Margin="16,0,0,0" ToolTip="Create only ring 1 now and promote the later rings from the Open Runs list."/>
                         </WrapPanel>
 
@@ -771,13 +771,13 @@
                                 <TextBlock Text="Refresh Days:" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoRefresh" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
                                          ToolTip="Sets the days between membership updates of a new collection; 0 means manual updates."/>
-                                <TextBlock Text="Available in (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
+                                <TextBlock Text="Available in (Hours):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoDelay" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
                                          ToolTip="Sets the hours from the start of a step until the deployment is available."/>
-                                <TextBlock Text="Test Deadline (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
+                                <TextBlock Text="Test Deadline (Hours):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoTestDeadline" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
                                          ToolTip="Enter the hours from the available time to the deadline of the test deployment."/>
-                                <TextBlock Text="Production Deadline (h):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
+                                <TextBlock Text="Production Deadline (Hours):" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="txtRoProdDeadline" Width="40" FontSize="12" Height="26" VerticalContentAlignment="Center" Margin="0,0,14,0"
                                          ToolTip="Enter the hours from the available time to the deadline of the production deployment."/>
                                 <TextBlock Text="Notification:" Style="{StaticResource FormLabelStyle}" Margin="0,0,6,0"/>

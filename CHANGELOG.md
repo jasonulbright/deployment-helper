@@ -2,9 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Show the third template button in the Options dialog in full.
+
 ### Changed
 
 - Write the check boxes, the list entries, the check names, the field labels and the file dialog filters in Title Case. The HTML report of the deployment history shows its column headers in Title Case. Saved settings, templates, plans, run files and the CSV export do not change.
+- Write the notes in round brackets of labels in Title Case.
 
 ## [2026.12.13.0040] - 2026-12-13
 

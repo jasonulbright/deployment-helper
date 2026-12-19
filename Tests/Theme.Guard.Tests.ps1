@@ -402,8 +402,10 @@ Describe 'No banned word in the UI text and the documents (c)' {
     }
 
     It 'checks Title Case of a label (the check itself)' {
-        Test-TitleCaseLabel 'Test Deadline (h):' | Should -BeTrue
-        Test-TitleCaseLabel 'Hold Later Rings (create ring 1 now, promote the rest)' | Should -BeTrue
+        Test-TitleCaseLabel 'Test Deadline (Hours):' | Should -BeTrue
+        Test-TitleCaseLabel 'Hold Later Rings (Create Ring 1 Now, Promote the Rest)' | Should -BeTrue
+        Test-TitleCaseLabel 'Hold Later Rings (create ring 1 now, promote the rest)' | Should -BeFalse
+        Test-TitleCaseLabel 'Test Deadline (h):' | Should -BeFalse
         Test-TitleCaseLabel '(Select a Template...)' | Should -BeTrue
         Test-TitleCaseLabel 'All {0} DP Groups Selected' | Should -BeTrue
         Test-TitleCaseLabel 'Fall Back to Microsoft Update If No Distribution Point Has Content' | Should -BeTrue
@@ -412,6 +414,14 @@ Describe 'No banned word in the UI text and the documents (c)' {
         Test-TitleCaseLabel '(Select a template...)' | Should -BeFalse
         Test-TitleCaseLabel 'All {0} DP groups selected' | Should -BeFalse
         Test-TitleCaseLabel 'Fall Back to Microsoft Update if No Distribution Point Has Content' | Should -BeFalse
+    }
+
+    It 'gives the left column of the template page room for its three buttons (the third was cut off)' {
+        $shell = Get-Content -LiteralPath $script:ShellPath -Raw
+        $m = [regex]::Match($shell, 'pc1\.Width = ''(\d+)''')
+        $m.Success | Should -BeTrue
+        # Three dialog buttons of MinWidth 90 and the two gaps of 4, and the list border.
+        [int]$m.Groups[1].Value | Should -BeGreaterOrEqual (3 * 90 + 2 * 4 + 12)
     }
 
     It 'checks Title Case (the check itself)' {
