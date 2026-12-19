@@ -2,14 +2,22 @@
 
 ## [Unreleased]
 
-### Fixed
+## [2026.12.19.0041] - 2026-12-19
 
-- Show the third template button in the Options dialog in full.
+## The third template button in Options shows in full
 
 ### Changed
 
-- Write the check boxes, the list entries, the check names, the field labels and the file dialog filters in Title Case. The HTML report of the deployment history shows its column headers in Title Case. Saved settings, templates, plans, run files and the CSV export do not change.
+- Write check boxes, list entries, check names, field labels and file filters in Title Case.
 - Write the notes in round brackets of labels in Title Case.
+- Write the column headers of the deployment history report in Title Case.
+- Update the guide images.
+- Update the shared library.
+
+### Fixed
+
+- Show the third template button in the Options dialog in full.
+- Widen the template list column.
 
 ## [2026.12.13.0040] - 2026-12-13
 
