@@ -2685,7 +2685,7 @@ function New-TemplatesPanel {
 
     # Two-column: list + toolbar on the left, editor form on the right.
     $pane = New-Object System.Windows.Controls.Grid
-    $pc1 = New-Object System.Windows.Controls.ColumnDefinition; $pc1.Width = '230'
+    $pc1 = New-Object System.Windows.Controls.ColumnDefinition; $pc1.Width = '290'
     $pc2 = New-Object System.Windows.Controls.ColumnDefinition; $pc2.Width = '*'
     [void]$pane.ColumnDefinitions.Add($pc1)
     [void]$pane.ColumnDefinitions.Add($pc2)
@@ -2857,7 +2857,7 @@ function New-TemplatesPanel {
 
     # Row 5: Deadline offset hours
     $lblDead = New-Object System.Windows.Controls.TextBlock
-    $lblDead.Text = 'Deadline Offset (h):'; $lblDead.FontWeight = 'Bold'; $lblDead.FontSize = 12; $lblDead.VerticalAlignment = 'Center'; $lblDead.Margin = '0,4,8,4'
+    $lblDead.Text = 'Deadline Offset (Hours):'; $lblDead.FontWeight = 'Bold'; $lblDead.FontSize = 12; $lblDead.VerticalAlignment = 'Center'; $lblDead.Margin = '0,4,8,4'
     [System.Windows.Controls.Grid]::SetRow($lblDead, 5); [System.Windows.Controls.Grid]::SetColumn($lblDead, 0)
     [void]$form.Children.Add($lblDead)
     $txtDead = New-Object System.Windows.Controls.TextBox

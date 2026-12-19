@@ -74,8 +74,8 @@ The **Settings** area keeps its values. The tool saves a value when you leave th
 | **Test Limit** | The limiting collection of a test collection that the view makes. |
 | **Test Collection** | An existing test collection for every row. Empty makes one for each application. |
 | **Refresh Days** | The days between membership updates of a new collection. 0 means manual updates only. |
-| **Available in (h)** | The hours from the start of a step until the deployment is available. |
-| **Test Deadline (h)**, **Production Deadline (h)** | The hours from the available time to the deadline. 1 or more. |
+| **Available in (Hours)** | The hours from the start of a step until the deployment is available. |
+| **Test Deadline (Hours)**, **Production Deadline (Hours)** | The hours from the available time to the deadline. 1 or more. |
 | **Notification** | What the user sees when the deployment is available. |
 
 The purpose of every deployment is Required. The view does not change the supersedence behavior of the application.
