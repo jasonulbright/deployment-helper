@@ -921,6 +921,75 @@ function Invoke-SUGDeployment {
     }
 }
 
+# ---------------------------------------------------------------------------
+# File helpers: size cap, atomic write, CSV text
+# ---------------------------------------------------------------------------
+
+# The largest file that the tool reads whole: history, plans, run files, templates and import lists.
+$script:DhMaxReadBytes = 10MB
+
+function Read-DhBoundedText {
+    <#
+    .SYNOPSIS
+        Reads a text file as UTF-8 and refuses a file that is larger than the cap.
+    .DESCRIPTION
+        The size is checked before the read, so a very large or hostile file never loads into memory.
+        The message names the file and the cap and is written for the window.
+    #>
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [int64]$MaxBytes = $script:DhMaxReadBytes
+    )
+    $length = (Get-Item -LiteralPath $Path -ErrorAction Stop).Length
+    if ($length -gt $MaxBytes) {
+        throw ("The file '{0}' is larger than {1} MB and was not read." -f (Split-Path -Path $Path -Leaf), [int]($MaxBytes / 1MB))
+    }
+    return [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+}
+
+function Write-DhFileAtomic {
+    <#
+    .SYNOPSIS
+        Writes a text file through a temporary file in the same folder and a replace.
+    .DESCRIPTION
+        A crash in the middle of the write leaves the old file whole. The temporary file is removed when the write fails.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes a file of this tool.')]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text
+    )
+    $tmp = '{0}.{1}.tmp' -f $Path, [guid]::NewGuid().ToString('N').Substring(0, 8)
+    try {
+        [System.IO.File]::WriteAllText($tmp, $Text, (New-Object System.Text.UTF8Encoding $true))
+        if (Test-Path -LiteralPath $Path) {
+            # File.Replace rejects "" as the backup path, so [NullString] passes a real null.
+            [System.IO.File]::Replace($tmp, $Path, [NullString]::Value)
+        }
+        else {
+            [System.IO.File]::Move($tmp, $Path)
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function ConvertTo-DhCsvSafeText {
+    <#
+    .SYNOPSIS
+        Returns a text that a spreadsheet does not read as a formula.
+    .DESCRIPTION
+        A text that starts with = + - or @ (after control characters and spaces), or with a tab or a line break,
+        gets a leading apostrophe. Any other value, also a number, comes back as it is.
+    #>
+    param([AllowNull()]$Value)
+    if ($Value -isnot [string]) { return $Value }
+    if ($Value -match '^[\x00-\x20]*[=+@-]' -or $Value -match '^[\t\r\n]') { return "'" + $Value }
+    return $Value
+}
+
 function Save-DeploymentTemplate {
     param(
         [Parameter(Mandatory)][string]$TemplatePath,
@@ -949,7 +1018,7 @@ function Save-DeploymentTemplate {
         DefaultDeadlineOffsetHours  = $Config.DefaultDeadlineOffsetHours
     }
 
-    $template | ConvertTo-Json | Set-Content -LiteralPath $TemplatePath -Encoding UTF8
+    Write-DhFileAtomic -Path $TemplatePath -Text ($template | ConvertTo-Json)
     Write-Log "Saved deployment template '$TemplateName' to $TemplatePath"
 }
 
@@ -1001,6 +1070,39 @@ function Test-DeploymentLogWritable {
     }
 }
 
+function Add-DhLogLine {
+    <#
+    .SYNOPSIS
+        Appends one line to the audit log. A short retry covers a second instance that writes at the same moment.
+    .DESCRIPTION
+        The file opens for append with FileShare.Read, so a reader never blocks the write and two writers
+        take turns. A failure that stays after the last try throws the last error.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Appends to the audit log of this tool.')]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Line,
+        [int]$Attempts = 5,
+        [int]$DelayMilliseconds = 100
+    )
+    $bytes = (New-Object System.Text.UTF8Encoding $false).GetBytes($Line + "`r`n")
+    for ($try = 1; $try -le $Attempts; $try++) {
+        $stream = $null
+        try {
+            $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
+            $stream.Write($bytes, 0, $bytes.Length)
+            return
+        }
+        catch [System.IO.IOException] {
+            if ($try -ge $Attempts) { throw }
+            Start-Sleep -Milliseconds $DelayMilliseconds
+        }
+        finally {
+            if ($null -ne $stream) { $stream.Dispose() }
+        }
+    }
+}
+
 function Write-DeploymentLog {
     param(
         [Parameter(Mandatory)][string]$LogPath,
@@ -1036,7 +1138,7 @@ function Write-DeploymentLog {
         }
 
         $json = $entry | ConvertTo-Json -Compress
-        Add-Content -LiteralPath $LogPath -Value $json -Encoding UTF8 -ErrorAction Stop
+        Add-DhLogLine -Path $LogPath -Line $json
         Write-Log "Deployment log entry written to $LogPath"
         return @{ Success = $true; Error = $null }
     }
@@ -1054,19 +1156,36 @@ function Get-DeploymentHistory {
         return @()
     }
 
-    $records = @()
-    $lines = Get-Content -LiteralPath $LogPath -Encoding UTF8
-    foreach ($line in $lines) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        try {
-            $records += (ConvertTo-RingJsonText -InputObject ($line | ConvertFrom-Json))
-        } catch {
-            Write-Log "Skipped malformed log entry" -Level WARN
+    # The log is append-only and can grow past the read cap. The newest part that fits the cap is read; the file stays whole.
+    $records = New-Object System.Collections.Generic.List[object]
+    $reader = $null
+    $stream = $null
+    try {
+        $stream = [System.IO.File]::Open($LogPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $skipFirstLine = $false
+        if ($stream.Length -gt $script:DhMaxReadBytes) {
+            [void]$stream.Seek(-$script:DhMaxReadBytes, [System.IO.SeekOrigin]::End)
+            $skipFirstLine = $true
+            Write-Log ("Deployment log {0} is larger than {1} MB. Only the newest entries are loaded." -f $LogPath, [int]($script:DhMaxReadBytes / 1MB)) -Level WARN
         }
+        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+        if ($skipFirstLine) { [void]$reader.ReadLine() }
+        while ($null -ne ($line = $reader.ReadLine())) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            try {
+                $records.Add((ConvertTo-RingJsonText -InputObject ($line | ConvertFrom-Json)))
+            } catch {
+                Write-Log "Skipped malformed log entry" -Level WARN
+            }
+        }
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        elseif ($null -ne $stream) { $stream.Dispose() }
     }
 
     Write-Log "Loaded $($records.Count) deployment history records"
-    return $records
+    return $records.ToArray()
 }
 
 # ---------------------------------------------------------------------------
@@ -1085,7 +1204,7 @@ function Get-DeploymentTemplates {
     $files = Get-ChildItem -LiteralPath $TemplatePath -Filter '*.json' -ErrorAction SilentlyContinue
     foreach ($f in $files) {
         try {
-            $t = ConvertTo-RingJsonText -InputObject (Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json)
+            $t = ConvertTo-RingJsonText -InputObject ((Read-DhBoundedText -Path $f.FullName) | ConvertFrom-Json)
             $templates += $t
         } catch {
             Write-Log "Failed to parse template $($f.Name): $_" -Level WARN
@@ -1119,7 +1238,16 @@ function Export-DeploymentHistoryCsv {
             if (-not $columns.Contains($n)) { $columns.Add($n) }
         }
     }
-    $Records | Select-Object -Property @($columns) | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Encoding UTF8
+    # Names of applications and collections come from the site. A text that starts like a formula gets a leading apostrophe.
+    $safeRecords = foreach ($r in $Records) {
+        $row = [ordered]@{}
+        foreach ($n in $columns) {
+            $p = $r.PSObject.Properties[$n]
+            $row[$n] = if ($p) { ConvertTo-DhCsvSafeText -Value $p.Value } else { $null }
+        }
+        [PSCustomObject]$row
+    }
+    $safeRecords | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Encoding UTF8
     Write-Log "Exported deployment history CSV to $OutputPath"
 }
 
@@ -1157,13 +1285,15 @@ function Export-DeploymentHistoryHtml {
     $columns = @('Timestamp','User','DeploymentType','ApplicationName','ApplicationVersion','CollectionName','MemberCount','DeployPurpose','DeadlineDateTime','DeploymentID','Result','PlanName','RingName')
     # The header cells show Title Case labels. The record properties keep their names, so the CSV export and the data do not change.
     $columnLabels = @{ DeploymentType = 'Deployment Type'; ApplicationName = 'Application Name'; ApplicationVersion = 'Application Version'; CollectionName = 'Collection Name'; MemberCount = 'Member Count'; DeployPurpose = 'Deploy Purpose'; DeadlineDateTime = 'Deadline'; DeploymentID = 'Deployment ID'; PlanName = 'Plan Name'; RingName = 'Ring Name' }
-    $thRow = ($columns | ForEach-Object { '<th>{0}</th>' -f $(if ($columnLabels.ContainsKey($_)) { $columnLabels[$_] } else { $_ }) }) -join ""
+    # Every value is encoded: names of applications and collections come from the site and from the log file.
+    $thRow = ($columns | ForEach-Object { '<th>{0}</th>' -f [System.Net.WebUtility]::HtmlEncode([string]$(if ($columnLabels.ContainsKey($_)) { $columnLabels[$_] } else { $_ })) }) -join ""
 
     $bodyRows = foreach ($rec in $Records) {
         $cells = foreach ($col in $columns) {
-            $val = $rec.$col
+            $val = [System.Net.WebUtility]::HtmlEncode([string]$rec.$col)
             if ($col -eq 'Result') {
-                $cls = if ($val -match '^Success') { 'success' } else { 'failed' }
+                # The class comes from a fixed list and never from the value.
+                $cls = if ([string]$rec.$col -match '^Success') { 'success' } else { 'failed' }
                 "<td class='$cls'>$val</td>"
             } else {
                 "<td>$val</td>"
@@ -1586,6 +1716,8 @@ function Invoke-PackageDeployment {
 # into absolute dates for one start time; nothing here calls the site.
 
 $script:RingDateFormat     = 'yyyy-MM-ddTHH:mm:ss'
+# The largest offset in days. AddDays fails above about 3 million days; ten years is far past any plan.
+$script:RingMaxOffsetDays = 3650
 $script:RingNotification   = @('DisplayAll', 'DisplaySoftwareCenterOnly', 'HideAll')
 $script:RingTsAvailability = @('Clients', 'ClientsMediaAndPxe', 'MediaAndPxe', 'MediaAndPxeHidden')
 $script:RingFastNetwork    = @('DownloadContentFromDistributionPointAndRunLocally', 'RunProgramFromDistributionPoint')
@@ -1744,7 +1876,7 @@ function Initialize-RingPlanFolder {
     $written = 0
     foreach ($plan in Get-RingPlanSeed) {
         $file = Join-Path $Path ($plan.Name + '.json')
-        $plan | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $file -Encoding UTF8
+        Write-DhFileAtomic -Path $file -Text ($plan | ConvertTo-Json -Depth 6)
         $written++
     }
     Write-Log "Seeded $written ring plan(s) in $Path"
@@ -1851,16 +1983,16 @@ function Test-RingPlan {
             else { $seen[$r.CollectionID] = $label }
         }
 
-        $availOk = ($null -ne $r.AvailableOffsetDays -and -not [double]::IsNaN($r.AvailableOffsetDays) -and $r.AvailableOffsetDays -ge 0)
+        $availOk = ($null -ne $r.AvailableOffsetDays -and -not [double]::IsNaN($r.AvailableOffsetDays) -and $r.AvailableOffsetDays -ge 0 -and $r.AvailableOffsetDays -le $script:RingMaxOffsetDays)
         if ($r.Purpose -notin @('Available', 'Required')) {
             $errors.Add(("{0} Purpose '{1}' is not Available or Required." -f $label, $r.Purpose))
         }
         if (-not $availOk) {
-            $errors.Add(("{0} AvailableOffsetDays must be a number of days, 0 or more." -f $label))
+            $errors.Add(("{0} AvailableOffsetDays must be a number of days, 0 to 3650." -f $label))
         }
         if ($r.Purpose -eq 'Required') {
-            if ($null -eq $r.DeadlineOffsetDays -or [double]::IsNaN($r.DeadlineOffsetDays) -or $r.DeadlineOffsetDays -lt 0) {
-                $errors.Add(("{0} is Required and needs DeadlineOffsetDays, 0 or more." -f $label))
+            if ($null -eq $r.DeadlineOffsetDays -or [double]::IsNaN($r.DeadlineOffsetDays) -or $r.DeadlineOffsetDays -lt 0 -or $r.DeadlineOffsetDays -gt $script:RingMaxOffsetDays) {
+                $errors.Add(("{0} is Required and needs DeadlineOffsetDays, 0 to 3650." -f $label))
             }
             else {
                 if ($availOk -and $r.DeadlineOffsetDays -le $r.AvailableOffsetDays) {
@@ -1910,7 +2042,7 @@ function Import-RingPlan {
 
     $leaf = Split-Path -Path $Path -Leaf
     try {
-        $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop
+        $raw = Read-DhBoundedText -Path $Path
         $obj = ConvertTo-RingJsonText -InputObject ($raw | ConvertFrom-Json -ErrorAction Stop)
     }
     catch {
@@ -2274,7 +2406,7 @@ function Read-RingRun {
     param([Parameter(Mandatory)][string]$Path)
 
     if (-not (Test-Path -LiteralPath $Path)) { throw "Run file not found: $Path" }
-    $run = ConvertTo-RingJsonText -InputObject (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json)
+    $run = ConvertTo-RingJsonText -InputObject ((Read-DhBoundedText -Path $Path) | ConvertFrom-Json)
     if ($null -eq $run -or $null -eq $run.PSObject.Properties['RunId'] -or $null -eq $run.PSObject.Properties['Rings']) {
         throw "Run file is not a ring run: $Path"
     }
@@ -2443,26 +2575,64 @@ function Move-RingRunSchedule {
     return $Run
 }
 
+function Test-RingRunLockStale {
+    <#
+    .SYNOPSIS
+        Returns $true when a run lock is left over from a session that no longer exists.
+    .DESCRIPTION
+        The lock text holds the computer name, the process id and the UTC time of the session that took it.
+        The lock is stale only when all three hold: it was taken on this computer, it is older than
+        StaleAfterHours, and no process with that id has run since the lock was taken. A lock from another
+        computer, and a lock in an older format, is never stale: this computer cannot see that session.
+    #>
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$LockPath,
+        [int]$StaleAfterHours = 12
+    )
+    try { $text = [System.IO.File]::ReadAllText($LockPath) } catch { return $false }
+    if ($text -notmatch ' on (?<computer>\S+) at .*\(process (?<pid>\d+), UTC (?<utc>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})Z\)') { return $false }
+    if ($Matches['computer'] -ne $env:COMPUTERNAME) { return $false }
+    $taken = [datetime]::SpecifyKind([datetime]::ParseExact($Matches['utc'], 'yyyy-MM-ddTHH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture), [System.DateTimeKind]::Utc)
+    if (([datetime]::UtcNow - $taken).TotalHours -lt $StaleAfterHours) { return $false }
+    $owner = Get-Process -Id ([int]$Matches['pid']) -ErrorAction SilentlyContinue
+    if ($null -eq $owner) { return $true }
+    # A process that started after the lock was taken reuses the id; the session of the lock is gone.
+    try { return ($owner.StartTime.ToUniversalTime() -gt $taken.AddMinutes(1)) } catch { return $false }
+}
+
 function Enter-RingRunLock {
     <#
     .SYNOPSIS
         Takes <run>.lock with FileMode.CreateNew, which fails when the lock
         exists (also on an SMB share). Returns the lock path; throws when
         another session holds it.
+    .DESCRIPTION
+        The lock records the user, the computer, the process id and the UTC time. A lock that
+        Test-RingRunLockStale reports as stale is removed once, with a log entry, and taken again.
     #>
     param([Parameter(Mandatory)][string]$Path)
 
     $lock = $Path + '.lock'
-    try {
-        $fs = [System.IO.File]::Open($lock, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    $fs = $null
+    for ($attempt = 1; $attempt -le 2 -and $null -eq $fs; $attempt++) {
+        try {
+            $fs = [System.IO.File]::Open($lock, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        }
+        catch {
+            if ($attempt -eq 1 -and (Test-RingRunLockStale -LockPath $lock)) {
+                Write-Log ("Removed the stale run lock {0}." -f $lock) -Level WARN
+                Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue
+                continue
+            }
+            $owner = 'an unknown session'
+            try { $owner = [System.IO.File]::ReadAllText($lock) } catch { $null = $_ }
+            throw ("The run file is locked by {0}. If nobody is working on this run, delete {1}." -f $owner, $lock)
+        }
     }
-    catch {
-        $owner = 'an unknown session'
-        try { $owner = [System.IO.File]::ReadAllText($lock) } catch { $null = $_ }
-        throw ("The run file is locked by {0}. If nobody is working on this run, delete {1}." -f $owner, $lock)
-    }
     try {
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes(("{0}\{1} on {2} at {3}" -f $env:USERDOMAIN, $env:USERNAME, $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')))
+        $text = "{0}\{1} on {2} at {3} (process {4}, UTC {5}Z)" -f $env:USERDOMAIN, $env:USERNAME, $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $PID, [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
         $fs.Write($bytes, 0, $bytes.Length)
     }
     finally { $fs.Dispose() }
@@ -2697,8 +2867,8 @@ function Export-DhFailedApplicationDeploymentDevicesCsv {
         $values = [ordered]@{}
         foreach ($column in $columns) {
             $value = $record.PSObject.Properties[$column].Value
-            if ($column -in $textColumns -and ([string]$value -match '^[\x00-\x20]*[=+@-]' -or [string]$value -match '^[\t\r\n]')) {
-                $value = "'$value"
+            if ($column -in $textColumns -and $null -ne $value) {
+                $value = ConvertTo-DhCsvSafeText -Value ([string]$value)
             }
             $values[$column] = $value
         }
@@ -4223,8 +4393,11 @@ function Read-RolloutRun {
         Reads a run file. Returns the run with its Items as objects, or throws a message for the user.
     #>
     param([Parameter(Mandatory)][string]$Path)
-    try { $run = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
-    catch { throw ("The run file '{0}' could not be read." -f $Path) }
+    $unreadable = "The run file '{0}' could not be read." -f $Path
+    try { $text = Read-DhBoundedText -Path $Path }
+    catch { throw (Get-UserErrorText -ErrorRecord $_ -Fallback $unreadable) }
+    try { $run = $text | ConvertFrom-Json -ErrorAction Stop }
+    catch { throw $unreadable }
     if (-not $run.RunId -or $null -eq $run.Items) { throw ("The run file '{0}' is not a rollout run." -f $Path) }
     $run.Items = @($run.Items)
     return $run
@@ -4450,7 +4623,7 @@ function Get-RingPlanUpdate {
     #>
     param($Plan, [string]$Path)
     if (-not $Plan -and $Path) {
-        try { $Plan = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop } catch { return @() }
+        try { $Plan = (Read-DhBoundedText -Path $Path) | ConvertFrom-Json -ErrorAction Stop } catch { return @() }
     }
     if (-not $Plan -or -not $Plan.PSObject.Properties['Rings']) { return @() }
     $rows = New-Object System.Collections.Generic.List[object]

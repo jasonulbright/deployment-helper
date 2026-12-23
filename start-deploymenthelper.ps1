@@ -286,7 +286,7 @@ if (-not (Get-ChildItem -LiteralPath $__templatesDir -Filter '*.json' -ErrorActi
         $__fname = ($t.Name -replace '\s+','') + '.json'
         $__fpath = Join-Path $__templatesDir $__fname
         try {
-            $t | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $__fpath -Encoding UTF8
+            Write-DhFileAtomic -Path $__fpath -Text ($t | ConvertTo-Json -Depth 4)
         } catch {
             # A template that cannot be written is skipped. The seed continues with the next one.
             $null = $_
@@ -2967,7 +2967,7 @@ function New-TemplatesPanel {
             $files = @(Get-ChildItem -LiteralPath $templatesDir -Filter '*.json' -ErrorAction SilentlyContinue | Sort-Object Name)
             foreach ($f in $files) {
                 try {
-                    $data = Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json
+                    $data = (Read-DhBoundedText -Path $f.FullName) | ConvertFrom-Json
                     $name = if ($data.Name) { [string]$data.Name } else { [System.IO.Path]::GetFileNameWithoutExtension($f.Name) }
                     $state.Items.Add(@{ Name = $name; FilePath = $f.FullName; Data = $data }) | Out-Null
                     [void]$list.Items.Add($name)
@@ -4562,8 +4562,8 @@ function Show-RolloutImportDialog {
         $ofd = New-Object Microsoft.Win32.OpenFileDialog
         $ofd.Filter = 'CSV and Text Files (*.csv;*.txt)|*.csv;*.txt|All Files (*.*)|*.*'
         if ($ofd.ShowDialog($dlg)) {
-            try { $txtList.Text = [System.IO.File]::ReadAllText($ofd.FileName) }
-            catch { [void](Show-ThemedMessage -Owner $dlg -Title 'Import List' -Message 'The file could not be read.' -Buttons OK -Icon Error) }
+            try { $txtList.Text = Read-DhBoundedText -Path $ofd.FileName }
+            catch { [void](Show-ThemedMessage -Owner $dlg -Title 'Import List' -Message (Get-UserErrorText -ErrorRecord $_ -Fallback 'The file could not be read.') -Buttons OK -Icon Error) }
         }
     })
     $btnCheck.Add_Click({
@@ -5246,7 +5246,7 @@ $script:RefreshApplyTemplateCombo = {
             $files = @(Get-ChildItem -LiteralPath $script:ApplyTemplateTemplatesDir -Filter '*.json' -ErrorAction SilentlyContinue | Sort-Object Name)
             foreach ($f in $files) {
                 try {
-                    $data = Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json
+                    $data = (Read-DhBoundedText -Path $f.FullName) | ConvertFrom-Json
                     $name = if ($data.Name) { [string]$data.Name } else { [System.IO.Path]::GetFileNameWithoutExtension($f.Name) }
                     $item = New-Object System.Windows.Controls.ComboBoxItem
                     $item.Content = $name
