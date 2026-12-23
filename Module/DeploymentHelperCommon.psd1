@@ -77,6 +77,8 @@
         'Get-DeploymentHistory'
 
         # Export
+        'Read-DhBoundedText'
+        'Write-DhFileAtomic'
         'Export-DeploymentHistoryCsv'
         'Export-DeploymentHistoryHtml'
 
@@ -109,6 +111,7 @@
         'Test-RingRunPromotable'
         'Get-RingPromoteShift'
         'Move-RingRunSchedule'
+        'Test-RingRunLockStale'
         'Enter-RingRunLock'
         'Exit-RingRunLock'
         'Get-RingDeploymentSummary'

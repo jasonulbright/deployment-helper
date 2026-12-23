@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Refuse history, plan, run, template and import files larger than 10 MB.
+- Load the newest 10 MB of a larger audit log.
+- Write templates and seed plans through a temporary file and a replace.
+- Retry the audit log append when a second instance writes at the same time.
+- Record the process and the UTC time in a run lock.
+- Remove a run lock from an ended session on this computer after 12 hours.
+
+### Fixed
+
+- Encode every value of the history HTML report.
+- Put an apostrophe before formula text in the history CSV export.
+- Refuse ring offsets above 3650 days.
+
 ## [2026.12.19.0041] - 2026-12-19
 
 ## The third template button in Options shows in full
