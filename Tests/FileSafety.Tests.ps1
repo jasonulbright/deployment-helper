@@ -176,7 +176,8 @@ Describe 'Export-DeploymentHistoryCsv formula text' {
     It 'puts an apostrophe before a text that starts like a formula and leaves other values' -ForEach @(
         @{ Value = '=HYPERLINK("http://x","y")'; Expected = '''=HYPERLINK("http://x","y")' }
         @{ Value = '+1+1'; Expected = '''+1+1' }
-        @{ Value = '-2'; Expected = '''-2' }
+        @{ Value = '-2'; Expected = '-2' }
+        @{ Value = '-x'; Expected = '''-x' }
         @{ Value = '@SUM(A1)'; Expected = '''@SUM(A1)' }
         @{ Value = '7-Zip'; Expected = '7-Zip' }
     ) {
@@ -193,6 +194,16 @@ Describe 'Export-DeploymentHistoryCsv formula text' {
             [PSCustomObject]@{ ApplicationName = 'A' }
             [PSCustomObject]@{ ApplicationName = 'B'; RingName = '=cmd' }) -OutputPath $path
         @(Import-Csv -LiteralPath $path)[1].RingName | Should -BeExactly "'=cmd"
+    }
+
+    It 'writes a UTF-8 byte order mark and replaces an existing file without a temp file' {
+        $path = Join-Path $TestDrive 'replace.csv'
+        Set-Content -LiteralPath $path -Value 'old content'
+        Export-DeploymentHistoryCsv -Records @([PSCustomObject]@{ ApplicationName = 'New' }) -OutputPath $path
+        ([System.IO.File]::ReadAllBytes($path)[0..2] -join ',') | Should -Be '239,187,191'
+        (Get-Content -LiteralPath $path -Raw) | Should -Not -Match 'old content'
+        @(Import-Csv -LiteralPath $path)[0].ApplicationName | Should -Be 'New'
+        @(Get-ChildItem -LiteralPath $TestDrive -Filter 'replace.csv.*.tmp').Count | Should -Be 0
     }
 }
 

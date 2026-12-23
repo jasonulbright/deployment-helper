@@ -976,20 +976,6 @@ function Write-DhFileAtomic {
     }
 }
 
-function ConvertTo-DhCsvSafeText {
-    <#
-    .SYNOPSIS
-        Returns a text that a spreadsheet does not read as a formula.
-    .DESCRIPTION
-        A text that starts with = + - or @ (after control characters and spaces), or with a tab or a line break,
-        gets a leading apostrophe. Any other value, also a number, comes back as it is.
-    #>
-    param([AllowNull()]$Value)
-    if ($Value -isnot [string]) { return $Value }
-    if ($Value -match '^[\x00-\x20]*[=+@-]' -or $Value -match '^[\t\r\n]') { return "'" + $Value }
-    return $Value
-}
-
 function Save-DeploymentTemplate {
     param(
         [Parameter(Mandatory)][string]$TemplatePath,
@@ -1225,12 +1211,7 @@ function Export-DeploymentHistoryCsv {
         [Parameter(Mandatory)][string]$OutputPath
     )
 
-    $parentDir = Split-Path -Path $OutputPath -Parent
-    if ($parentDir -and -not (Test-Path -LiteralPath $parentDir)) {
-        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
-    }
-
-    # Export-Csv takes its columns from the first record only; ring records
+    # A CSV takes its columns from the first record only; ring records
     # carry four extra fields, so the union keeps them in a mixed log.
     $columns = New-Object System.Collections.Generic.List[string]
     foreach ($r in $Records) {
@@ -1238,16 +1219,16 @@ function Export-DeploymentHistoryCsv {
             if (-not $columns.Contains($n)) { $columns.Add($n) }
         }
     }
-    # Names of applications and collections come from the site. A text that starts like a formula gets a leading apostrophe.
-    $safeRecords = foreach ($r in $Records) {
+    # Names of applications and collections come from the site. Export-SuiteCsv puts an apostrophe before a text that starts like a formula.
+    $rows = foreach ($r in $Records) {
         $row = [ordered]@{}
         foreach ($n in $columns) {
             $p = $r.PSObject.Properties[$n]
-            $row[$n] = if ($p) { ConvertTo-DhCsvSafeText -Value $p.Value } else { $null }
+            $row[$n] = if ($p) { $p.Value } else { $null }
         }
         [PSCustomObject]$row
     }
-    $safeRecords | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Encoding UTF8
+    Export-SuiteCsv -InputObject @($rows) -Path $OutputPath
     Write-Log "Exported deployment history CSV to $OutputPath"
 }
 
@@ -2874,19 +2855,13 @@ function Export-DhFailedApplicationDeploymentDevicesCsv {
 
     if ($Records.Count -eq 0) { throw 'There are no failed devices to export.' }
     $columns = @('Application', 'Collection', 'CollectionID', 'MachineName', 'UserName', 'DeploymentType', 'Failure', 'EnforcementState', 'ErrorCode', 'ErrorCodeHex', 'ErrorText', 'StartTime', 'AssignmentID', 'AssignmentUniqueID')
-    $textColumns = @('Application', 'Collection', 'CollectionID', 'MachineName', 'UserName', 'DeploymentType', 'Failure', 'ErrorCodeHex', 'ErrorText', 'AssignmentUniqueID')
-    $safeRecords = foreach ($record in $Records) {
+    # Application, collection and device names come from the site. Export-SuiteCsv puts an apostrophe before a text that starts like a formula.
+    $rows = foreach ($record in $Records) {
         $values = [ordered]@{}
-        foreach ($column in $columns) {
-            $value = $record.PSObject.Properties[$column].Value
-            if ($column -in $textColumns -and $null -ne $value) {
-                $value = ConvertTo-DhCsvSafeText -Value ([string]$value)
-            }
-            $values[$column] = $value
-        }
+        foreach ($column in $columns) { $values[$column] = $record.PSObject.Properties[$column].Value }
         [PSCustomObject]$values
     }
-    $safeRecords | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Encoding UTF8
+    Export-SuiteCsv -InputObject @($rows) -Path $OutputPath
     Write-Log ("Exported failed application deployment devices CSV to {0}" -f $OutputPath)
 }
 
