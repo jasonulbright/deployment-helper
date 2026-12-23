@@ -279,6 +279,25 @@ Describe 'Run lock with owner and time' {
         Remove-Item -LiteralPath $script:Lock -Force
     }
 
+    It 'keeps a lock whose time is not a real date' {
+        [System.IO.File]::WriteAllText($script:Lock, ('DOM\user on {0} at 2026-01-01 08:00:00 (process 4242, UTC 2026-13-45T99:99:99Z)' -f $env:COMPUTERNAME))
+        Test-RingRunLockStale -LockPath $script:Lock | Should -BeFalse
+        { Enter-RingRunLock -Path $script:RunPath } | Should -Throw "*delete $($script:Lock)*"
+        Remove-Item -LiteralPath $script:Lock -Force
+    }
+
+    It 'does not remove a lock that another session replaced after it was judged stale' {
+        $global:Fx = $script:Lock
+        $global:FxNew = 'DOM\other on PC at 2026-12-01 08:00:00 (process 7, UTC 2026-12-01T08:00:00Z)'
+        [System.IO.File]::WriteAllText($script:Lock, 'DOM\user on OTHERPC at 2026-01-01 08:00:00 (process 1, UTC 2026-01-01T08:00:00Z)')
+        # The first check says stale; at that moment another session swaps in a new lock.
+        Mock Test-RingRunLockStale { [System.IO.File]::WriteAllText($global:Fx, $global:FxNew); $true } -ModuleName DeploymentHelperCommon
+        { Enter-RingRunLock -Path $script:RunPath } | Should -Throw '*locked by*other*'
+        [System.IO.File]::ReadAllText($script:Lock) | Should -Be $global:FxNew
+        Remove-Item -LiteralPath $script:Lock -Force
+        Remove-Variable -Name Fx, FxNew -Scope Global -ErrorAction SilentlyContinue
+    }
+
     It 'keeps an old lock of another computer and a lock in the old format' -ForEach @(
         @{ Text = 'DOM\user on OTHERPC at 2026-01-01 08:00:00 (process 0, UTC 2026-01-01T08:00:00Z)' }
         @{ Text = 'DOM\user on PC at 2026-01-01 08:00:00' }

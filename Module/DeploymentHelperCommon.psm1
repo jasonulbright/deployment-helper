@@ -2593,7 +2593,9 @@ function Test-RingRunLockStale {
     try { $text = [System.IO.File]::ReadAllText($LockPath) } catch { return $false }
     if ($text -notmatch ' on (?<computer>\S+) at .*\(process (?<pid>\d+), UTC (?<utc>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})Z\)') { return $false }
     if ($Matches['computer'] -ne $env:COMPUTERNAME) { return $false }
-    $taken = [datetime]::SpecifyKind([datetime]::ParseExact($Matches['utc'], 'yyyy-MM-ddTHH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture), [System.DateTimeKind]::Utc)
+    $parsed = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($Matches['utc'], 'yyyy-MM-ddTHH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsed)) { return $false }
+    $taken = [datetime]::SpecifyKind($parsed, [System.DateTimeKind]::Utc)
     if (([datetime]::UtcNow - $taken).TotalHours -lt $StaleAfterHours) { return $false }
     $owner = Get-Process -Id ([int]$Matches['pid']) -ErrorAction SilentlyContinue
     if ($null -eq $owner) { return $true }
@@ -2620,10 +2622,20 @@ function Enter-RingRunLock {
             $fs = [System.IO.File]::Open($lock, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
         }
         catch {
-            if ($attempt -eq 1 -and (Test-RingRunLockStale -LockPath $lock)) {
-                Write-Log ("Removed the stale run lock {0}." -f $lock) -Level WARN
-                Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue
-                continue
+            if ($attempt -eq 1) {
+                # Remove the lock only when it still holds the text that was judged stale: another session may have removed it
+                # and taken a new lock in the meantime.
+                $judged = $null
+                try { $judged = [System.IO.File]::ReadAllText($lock) } catch { $null = $_ }
+                if ($null -ne $judged -and (Test-RingRunLockStale -LockPath $lock)) {
+                    $now = $null
+                    try { $now = [System.IO.File]::ReadAllText($lock) } catch { $null = $_ }
+                    if ($judged -ceq $now) {
+                        Write-Log ("Removed the stale run lock {0}." -f $lock) -Level WARN
+                        Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue
+                        continue
+                    }
+                }
             }
             $owner = 'an unknown session'
             try { $owner = [System.IO.File]::ReadAllText($lock) } catch { $null = $_ }
