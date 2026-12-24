@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2026.12.24.0042] - 2026-12-24
+
+## 13 security and hardening fixes in history files, run locks and exports
+
 ### Changed
 
 - Refuse history, plan, run, template and import files larger than 10 MB.
