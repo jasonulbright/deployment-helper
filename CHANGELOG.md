@@ -18,6 +18,8 @@
 - Encode every value of the history HTML report.
 - Put an apostrophe before formula text in the history CSV export.
 - Refuse ring offsets above 3650 days.
+- Keep a lone minus or plus sign in a CSV cell without a quote.
+- Show only the write error when a CSV export path has an illegal character.
 
 ## [2026.12.19.0041] - 2026-12-19
 
