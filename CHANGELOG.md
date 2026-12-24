@@ -10,9 +10,11 @@
 - Retry the audit log append when a second instance writes at the same time.
 - Record the process and the UTC time in a run lock.
 - Remove a run lock from an ended session on this computer after 12 hours.
+- Replace the CSV file in one step, so an interrupted export keeps the old file.
 
 ### Fixed
 
+- Restart the tool correctly when its folder name has a space.
 - Encode every value of the history HTML report.
 - Put an apostrophe before formula text in the history CSV export.
 - Refuse ring offsets above 3650 days.

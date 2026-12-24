@@ -626,6 +626,28 @@ Describe 'Failed application deployment devices' {
         $csv[0].ErrorText | Should -Be "'=1+1"
     }
 
+    It 'Writes the failed-device CSV with a byte order mark, number text and a replaced file' {
+        $records = @([PSCustomObject]@{
+            Application = '-5'; Collection = '@SUM(A1)'; CollectionID = 'ABC00022'; MachineName = 'PC01'; UserName = 'CONTOSO\user'
+            DeploymentType = 'Install'; Failure = 'General failure'; EnforcementState = 6; ErrorCode = [uint32]2147500037; ErrorCodeHex = '0x80004005'; ErrorText = '+1+1'
+            StartTime = [datetime]'2026-12-09T10:00:00'; AssignmentID = 22; AssignmentUniqueID = 'ScopeId_ABC/Assignment_22'
+        })
+        $path = Join-Path $TestDrive 'failed-devices-bom.csv'
+        Set-Content -LiteralPath $path -Value 'old content'
+
+        Export-DhFailedApplicationDeploymentDevicesCsv -Records $records -OutputPath $path
+
+        ([System.IO.File]::ReadAllBytes($path)[0..2] -join ',') | Should -Be '239,187,191'
+        $csv = @(Import-Csv -LiteralPath $path)
+        $csv | Should -HaveCount 1
+        $csv[0].Application | Should -Be '-5'
+        $csv[0].Collection | Should -Be "'@SUM(A1)"
+        $csv[0].ErrorText | Should -Be "'+1+1"
+        $csv[0].ErrorCode | Should -Be '2147500037'
+        (($csv[0].PSObject.Properties.Name) -join ',') | Should -Be 'Application,Collection,CollectionID,MachineName,UserName,DeploymentType,Failure,EnforcementState,ErrorCode,ErrorCodeHex,ErrorText,StartTime,AssignmentID,AssignmentUniqueID'
+        @(Get-ChildItem -LiteralPath $TestDrive -Filter 'failed-devices-bom.csv.*.tmp').Count | Should -Be 0
+    }
+
     It 'Exports failed-device fields to CSV and rejects an empty export' {
         $records = @([PSCustomObject]@{
             Application = 'Tool'; Collection = 'Pilot'; CollectionID = 'ABC00022'; MachineName = 'PC01'; UserName = 'CONTOSO\user'
