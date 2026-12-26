@@ -34,6 +34,8 @@ None.
 | `Package has <n> programs. Select one.` and `Select a program from the dropdown.` | Log | A package deployment needs a program. | Select the program in **Program**. |
 | `Browse load failed: <reason>` and `Load error: <reason>` | Log, dialog | The list could not load. | Review the reason in the log. Check the connection and the tool log. The log holds the full error text. |
 | `Ring plan refused:` | Log | The plan has a rule error. | View the text after the colon. |
+| `The file '<name>' is larger than 10 MB and was not read.` | Log, dialog | A plan, run, template or import file is too large. | Make the file smaller, or remove it. |
+| `The run file is locked by <owner>. If nobody is working on this run, delete <lock file>.` | Log, dialog | Another session holds the run lock. | Wait. If no session works on the run, delete the lock file. |
 | `Select a ring plan.` | Log | No plan is selected. | Select a plan. |
 | `Plan:` followed by a text, and the dialog `The plan has errors` | Log, dialog | A version is not a dotted number, a software name is empty, or two items have one collection name. | Fix the rows or the name template. |
 | `Blocked:` followed by a collection name | Log | An item of the update rollout failed a check. | View the reason in the **Details** column. |

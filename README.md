@@ -133,7 +133,7 @@ The run-state folder is set in **Options > Logging**. The default is `Rings\runs
 | Ring field | Values |
 |------------|--------|
 | `Purpose` | `Available` or `Required` |
-| `AvailableOffsetDays`, `DeadlineOffsetDays` | Days after the plan start; decimals allowed. `DeadlineOffsetDays` is required for `Required` rings. |
+| `AvailableOffsetDays`, `DeadlineOffsetDays` | Days after the plan start, 0 to 3650; decimals allowed. `DeadlineOffsetDays` is required for `Required` rings. |
 | `UserNotification` | `DisplayAll`, `DisplaySoftwareCenterOnly`, `HideAll` |
 | `OverrideServiceWindow`, `RebootOutsideServiceWindow`, `AllowMeteredConnection` | `true` or `false` |
 | `AllowBoundaryFallback`, `AllowMicrosoftUpdate`, `RequirePostRebootFullScan` | Software update groups only |
