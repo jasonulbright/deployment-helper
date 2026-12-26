@@ -42,6 +42,11 @@ The paths of the audit log and of the run-state folder come from the **Logging**
 ## Limits
 
 - The tool never deletes a log, a report or an audit record.
+- The tool does not read a plan, run, template or import file that is larger than 10 MB.
+- From an audit log that is larger than 10 MB, the tool loads only the newest 10 MB. The file does not change.
+- The tool writes a template and a seed ring plan through a temporary file and a replace, so an interrupted write keeps the old file. The history export does the same.
+- In a CSV export, a text value that a spreadsheet reads as a formula gets a single quote in front of it.
+- While the tool changes a held ring run, a lock file beside the run file keeps other sessions out. The lock records the user, the computer, the process and the time. The tool removes a lock only when it was taken on this computer, is older than 12 hours and its process no longer runs.
 - A deployment is blocked when the audit log cannot be written.
 
 ## Troubleshooting

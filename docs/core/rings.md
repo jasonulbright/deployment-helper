@@ -99,7 +99,7 @@ A plan file has a name, a description, `HoldLaterRings`, `TimeBasedOn` (`LocalTi
 |---|---|
 | `Name`, `CollectionID` | The ring name and the collection ID. |
 | `Purpose` | `Available` or `Required`. |
-| `AvailableOffsetDays`, `DeadlineOffsetDays` | Days after the plan start. Decimals are allowed. `DeadlineOffsetDays` is required for `Required` rings. |
+| `AvailableOffsetDays`, `DeadlineOffsetDays` | Days after the plan start, 0 to 3650. Decimals are allowed. `DeadlineOffsetDays` is required for `Required` rings. |
 | `UserNotification` | `DisplayAll`, `DisplaySoftwareCenterOnly` or `HideAll`. |
 | `OverrideServiceWindow`, `RebootOutsideServiceWindow`, `AllowMeteredConnection` | `true` or `false`. |
 | `AllowBoundaryFallback`, `AllowMicrosoftUpdate`, `RequirePostRebootFullScan` | Software update groups only. |

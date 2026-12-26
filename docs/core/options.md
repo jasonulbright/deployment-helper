@@ -4,7 +4,7 @@ The Options dialog sets the connection, the log paths, the history exports and t
 
 ## What it does
 
-The dialog has five pages: **Connection**, **Logging**, **History**, **Templates** and **About**. **OK** saves. **Cancel** closes the dialog and keeps the old values of the Connection and Logging pages. It does not undo template changes: **Save Template**, **New**, **Duplicate** and **Delete** take effect at once.
+The dialog has six pages: **Connection**, **Logging**, **Imports**, **History**, **Templates** and **About**. **OK** saves. **Cancel** closes the dialog and keeps the old values of the Connection and Logging pages. It does not undo template changes: **Save Template**, **New**, **Duplicate** and **Delete** take effect at once.
 
 ## When to use it
 

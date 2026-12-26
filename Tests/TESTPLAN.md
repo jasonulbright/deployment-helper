@@ -30,6 +30,14 @@ Window tests: the `*.Window.Tests.ps1` files open windows only when `SUITE_ALLOW
 | View data | `Ring.View.Tests.ps1` | The rows that reach the controls, counted on real WPF controls that are not shown: the ring preview grid from a plan file, and the Open Runs grid from run files (also a run file that cannot be read) |
 | Capture tool | `GuideCapture.Tests.ps1` | The capture scripts parse, take the lab lock and clean up after themselves |
 
+## Tests added on 2026-12-23 and after
+
+The counts at the top do not include these files.
+
+| File | What it covers |
+|---|---|
+| `FileSafety.Tests.ps1` | The size limit of reads, atomic writes, the audit log append, the HTML and CSV history exports, the ring offset range and the run lock |
+
 ## Not covered, and why
 
 - The tests stub the ConfigMgr commands. No test calls a real site.
